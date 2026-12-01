@@ -231,6 +231,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         'req.headers.cookie',
         'res.headers["set-cookie"]',
         'body.password',
+        'body.currentPassword',
+        'body.newPassword',
         'body.refreshToken',
       ],
     },
@@ -238,6 +240,34 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
   });
 
   await app.register(fastifyCookie);
+
+  // Preserve raw multipart/form-data bytes (up to 16 MB) for transparent binary upload forwarding
+  // (e.g. teacher transfer proof images/PDFs to Cloudinary via InternalManagement API).
+  app.addContentTypeParser(
+    /^multipart\/form-data/i,
+    { bodyLimit: 16 * 1024 * 1024 },
+    (_req, payload, done) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      let tooLarge = false;
+      payload.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > 16 * 1024 * 1024) {
+          tooLarge = true;
+          return;
+        }
+        chunks.push(chunk);
+      });
+      payload.on('end', () => {
+        if (tooLarge) {
+          done(new Error('Tệp tải lên vượt quá giới hạn 15 MB.'));
+          return;
+        }
+        done(null, Buffer.concat(chunks));
+      });
+      payload.on('error', (err) => done(err));
+    },
+  );
 
   // Enforce CSRF Origin check & no-store headers on all /bff/* routes
   app.addHook('onRequest', async (req, reply) => {
@@ -1267,6 +1297,761 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         'PUT',
         `/api/v1/finance/workspace/receivables/${req.params.id}`,
         req.body,
+      );
+    },
+  );
+
+  // ── HR Employees, Departments & CSCA Class Staff allowlisted BFF routes ──
+  app.get('/bff/employees', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'departmentId',
+      'status',
+      'businessUnitId',
+      'businessSegment',
+      'segment',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/employees${qs}`);
+  });
+
+  app.get('/bff/employees/next-code', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/employees/next-code'),
+  );
+
+  app.get<{ Params: { id: string } }>('/bff/employees/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã nhân sự không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/employees/${req.params.id}`);
+  });
+
+  app.get<{ Params: { id: string } }>(
+    '/bff/employees/:id/payment-details',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã nhân sự không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'GET',
+        `/api/v1/employees/${req.params.id}/payment-details`,
+      );
+    },
+  );
+
+  app.post('/bff/employees', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/employees', req.body),
+  );
+
+  app.put<{ Params: { id: string } }>('/bff/employees/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã nhân sự không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'PUT', `/api/v1/employees/${req.params.id}`, req.body);
+  });
+
+  app.delete<{ Params: { id: string } }>('/bff/employees/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã nhân sự không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'DELETE', `/api/v1/employees/${req.params.id}`);
+  });
+
+  app.get('/bff/departments', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/departments'),
+  );
+
+  app.post('/bff/departments', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/departments', req.body),
+  );
+
+  app.post<{ Params: { id: string } }>('/bff/csca/classes/:id/staff', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã lớp học không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/csca/classes/${req.params.id}/staff`,
+      req.body,
+    );
+  });
+
+  app.put<{ Params: { id: string; staffId: string } }>(
+    '/bff/csca/classes/:id/staff/:staffId',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id) || !UUID_REGEX.test(req.params.staffId)) {
+        return reply.status(400).send({ success: false, message: 'Mã lớp hoặc phân công không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'PUT',
+        `/api/v1/csca/classes/${req.params.id}/staff/${req.params.staffId}`,
+        req.body,
+      );
+    },
+  );
+
+  app.delete<{ Params: { id: string; staffId: string } }>(
+    '/bff/csca/classes/:id/staff/:staffId',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id) || !UUID_REGEX.test(req.params.staffId)) {
+        return reply.status(400).send({ success: false, message: 'Mã lớp hoặc phân công không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'DELETE',
+        `/api/v1/csca/classes/${req.params.id}/staff/${req.params.staffId}`,
+      );
+    },
+  );
+
+  // ── HR Payroll & Attendance allowlisted BFF routes ──
+  app.get('/bff/payroll/periods', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'year',
+      'status',
+      'businessUnitId',
+      'businessSegment',
+      'segment',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/payroll/periods${qs}`);
+  });
+
+  app.post('/bff/payroll/periods', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/payroll/periods', req.body),
+  );
+
+  app.get<{ Params: { id: string } }>('/bff/payroll/periods/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/payroll/periods/${req.params.id}`);
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/payroll/periods/:id/calculate', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/payroll/periods/${req.params.id}/calculate`,
+    );
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/bff/payroll/periods/:id/submit-review',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/payroll/periods/${req.params.id}/submit-review`,
+        req.body ?? {},
+      );
+    },
+  );
+
+  app.post<{ Params: { id: string } }>('/bff/payroll/periods/:id/approve', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/payroll/periods/${req.params.id}/approve`,
+      req.body ?? {},
+    );
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/payroll/periods/:id/mark-paid', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/payroll/periods/${req.params.id}/mark-paid`,
+      req.body ?? {},
+    );
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/payroll/periods/:id/publish', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/payroll/periods/${req.params.id}/publish`,
+      req.body ?? {},
+    );
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/payroll/periods/:id/cancel', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/payroll/periods/${req.params.id}/cancel`,
+      req.body ?? {},
+    );
+  });
+
+  app.get<{ Params: { id: string } }>('/bff/payroll/periods/:id/work-entries', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'GET',
+      `/api/v1/payroll/periods/${req.params.id}/work-entries`,
+    );
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/bff/payroll/periods/:id/work-entries',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/payroll/periods/${req.params.id}/work-entries`,
+        req.body,
+      );
+    },
+  );
+
+  app.post<{ Params: { id: string } }>('/bff/payroll/work-entries/:id/void', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã đầu việc không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'POST', `/api/v1/payroll/work-entries/${req.params.id}/void`);
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/payroll/periods/:id/adjustments', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã kỳ lương không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/payroll/periods/${req.params.id}/adjustments`,
+      req.body,
+    );
+  });
+
+  app.delete<{ Params: { id: string } }>('/bff/payroll/adjustments/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã điều chỉnh không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'DELETE', `/api/v1/payroll/adjustments/${req.params.id}`);
+  });
+
+  app.get('/bff/payroll/my-payslips', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['pageIndex', 'pageSize']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/payroll/my-payslips${qs}`);
+  });
+
+  app.get('/bff/attendance', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'fromDate',
+      'toDate',
+      'employeeId',
+      'departmentId',
+      'status',
+      'businessUnitId',
+      'segment',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/attendance${qs}`);
+  });
+
+  app.get('/bff/attendance/summary', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'fromDate',
+      'toDate',
+      'departmentId',
+      'businessUnitId',
+      'segment',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/attendance/summary${qs}`);
+  });
+
+  app.post('/bff/attendance', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/attendance', req.body),
+  );
+
+  // ── Auth Change Password & Forgot Password ──
+  app.post('/bff/auth/change-password', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/auth/change-password', req.body),
+  );
+
+  app.post('/bff/auth/forgot-password', async (req, reply) => {
+    const correlationId = getCorrelationId(req);
+    try {
+      const upstreamRes = await fetchImpl(`${config.apiInternalUrl}/api/v1/auth/forgot-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Correlation-Id': correlationId,
+        },
+        body: JSON.stringify(req.body ?? {}),
+      });
+      const text = await upstreamRes.text();
+      let payload: unknown;
+      try {
+        payload = text ? JSON.parse(text) : { success: upstreamRes.ok };
+      } catch {
+        payload = { success: upstreamRes.ok, message: text || 'Không thể gửi yêu cầu.' };
+      }
+      return reply.status(upstreamRes.status).send(payload);
+    } catch {
+      return reply.status(502).send({
+        success: false,
+        message: 'Không thể kết nối tới InternalManagement API.',
+      });
+    }
+  });
+
+  // ── Finance v2.7.2 / v2.7.3 Teacher Payout Proof, Retry LMS Sync & Full Payroll Edit ──
+  app.post<{ Params: { id: string } }>(
+    '/bff/finance/workspace/teacher-payments/:id/proof',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã phiếu chi không hợp lệ.' });
+      }
+      const contentType = req.headers['content-type'];
+      if (typeof contentType !== 'string' || !/^multipart\/form-data/i.test(contentType)) {
+        return reply.status(400).send({
+          success: false,
+          message: 'Yêu cầu tải chứng từ phải dùng multipart/form-data.',
+        });
+      }
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (rawBody.length === 0) {
+        return reply.status(400).send({
+          success: false,
+          message: 'Hãy chọn ảnh hoặc PDF chứng từ chuyển khoản để tải lên.',
+        });
+      }
+
+      const correlationId = getCorrelationId(req);
+      const resolved = await resolveAccessToken(req, reply, correlationId, false);
+      if (!resolved) {
+        return reply.status(401).send({
+          success: false,
+          message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+        });
+      }
+
+      const forward = async (accessToken: string) =>
+        fetchImpl(
+          `${config.apiInternalUrl}/api/v1/finance/workspace/teacher-payments/${req.params.id}/proof`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': contentType,
+              Accept: 'application/json',
+              'X-Correlation-Id': correlationId,
+            },
+            body: new Uint8Array(rawBody),
+          },
+        );
+
+      try {
+        let upstreamRes = await forward(resolved.accessToken);
+        if (upstreamRes.status === 401) {
+          const retried = await resolveAccessToken(req, reply, correlationId, true);
+          if (!retried) {
+            return reply.status(401).send({
+              success: false,
+              message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+            });
+          }
+          upstreamRes = await forward(retried.accessToken);
+        }
+
+        const text = await upstreamRes.text();
+        let payload: unknown;
+        try {
+          payload = text ? JSON.parse(text) : { success: upstreamRes.ok };
+        } catch {
+          payload = { success: upstreamRes.ok, message: text || `Lỗi máy chủ (${upstreamRes.status})` };
+        }
+        return reply.status(upstreamRes.status).send(payload);
+      } catch {
+        return reply.status(502).send({
+          success: false,
+          message: 'Không thể tải chứng từ lên InternalManagement API.',
+        });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/bff/finance/workspace/teacher-payments/:id/retry-lms-sync',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã phiếu chi không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/finance/workspace/teacher-payments/${req.params.id}/retry-lms-sync`,
+      );
+    },
+  );
+
+  app.put<{ Params: { employeeId: string } }>(
+    '/bff/finance/workspace/teacher-payroll/:employeeId',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.employeeId)) {
+        return reply.status(400).send({ success: false, message: 'Mã giáo viên không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'PUT',
+        `/api/v1/finance/workspace/teacher-payroll/${req.params.employeeId}`,
+        req.body,
+      );
+    },
+  );
+
+  // ── Module 08: Interview, EdTech (Questions/Customers/Subscriptions), & Internal Data ──
+  app.get('/bff/interview/customers', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'status',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/interview/customers${qs}`);
+  });
+
+  app.post('/bff/interview/customers', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/interview/customers', req.body),
+  );
+
+  app.put<{ Params: { id: string } }>('/bff/interview/customers/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã khách Interview không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'PUT',
+      `/api/v1/interview/customers/${req.params.id}`,
+      req.body,
+    );
+  });
+
+  app.delete<{ Params: { id: string } }>('/bff/interview/customers/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã khách Interview không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'DELETE', `/api/v1/interview/customers/${req.params.id}`);
+  });
+
+  app.get('/bff/interview/financial-summary', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/interview/financial-summary'),
+  );
+
+  app.get('/bff/edtech/questions', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'difficulty',
+      'status',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/edtech/questions${qs}`);
+  });
+
+  app.post('/bff/edtech/questions', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/edtech/questions', req.body),
+  );
+
+  app.post<{ Params: { versionId: string } }>(
+    '/bff/edtech/questions/versions/:versionId/publish',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.versionId)) {
+        return reply.status(400).send({ success: false, message: 'Mã phiên bản câu hỏi không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/edtech/questions/versions/${req.params.versionId}/publish`,
+        req.body ?? {},
+      );
+    },
+  );
+
+  app.get('/bff/edtech/customers', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/edtech/customers${qs}`);
+  });
+
+  app.get('/bff/edtech/subscriptions', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'status',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/edtech/subscriptions${qs}`);
+  });
+
+  const isAllowedInternalSegment = (segment: string) =>
+    segment === 'cong-nghe-giao-duc' || segment === 'thoi-trang';
+
+  app.get<{ Params: { segment: string } }>('/bff/noi-bo/:segment/khach-hang', async (req, reply) => {
+    if (!isAllowedInternalSegment(req.params.segment)) {
+      return reply.status(400).send({ success: false, message: 'Mảng dữ liệu nội bộ không hợp lệ.' });
+    }
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'source',
+      'status',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(
+      req,
+      reply,
+      'GET',
+      `/api/v1/noi-bo/${req.params.segment}/khach-hang${qs}`,
+    );
+  });
+
+  app.post<{ Params: { segment: string } }>('/bff/noi-bo/:segment/khach-hang', async (req, reply) => {
+    if (!isAllowedInternalSegment(req.params.segment)) {
+      return reply.status(400).send({ success: false, message: 'Mảng dữ liệu nội bộ không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/noi-bo/${req.params.segment}/khach-hang`,
+      req.body,
+    );
+  });
+
+  app.put<{ Params: { segment: string; id: string } }>(
+    '/bff/noi-bo/:segment/khach-hang/:id',
+    async (req, reply) => {
+      if (!isAllowedInternalSegment(req.params.segment) || !UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Tham số khách hàng nội bộ không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'PUT',
+        `/api/v1/noi-bo/${req.params.segment}/khach-hang/${req.params.id}`,
+        req.body,
+      );
+    },
+  );
+
+  app.delete<{ Params: { segment: string; id: string } }>(
+    '/bff/noi-bo/:segment/khach-hang/:id',
+    async (req, reply) => {
+      if (!isAllowedInternalSegment(req.params.segment) || !UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Tham số khách hàng nội bộ không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'DELETE',
+        `/api/v1/noi-bo/${req.params.segment}/khach-hang/${req.params.id}`,
+      );
+    },
+  );
+
+  app.get<{ Params: { segment: string } }>('/bff/noi-bo/:segment/tai-lieu', async (req, reply) => {
+    if (!isAllowedInternalSegment(req.params.segment)) {
+      return reply.status(400).send({ success: false, message: 'Mảng dữ liệu nội bộ không hợp lệ.' });
+    }
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'resourceType',
+      'status',
+      'tag',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/noi-bo/${req.params.segment}/tai-lieu${qs}`);
+  });
+
+  app.post<{ Params: { segment: string } }>('/bff/noi-bo/:segment/tai-lieu', async (req, reply) => {
+    if (!isAllowedInternalSegment(req.params.segment)) {
+      return reply.status(400).send({ success: false, message: 'Mảng dữ liệu nội bộ không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/noi-bo/${req.params.segment}/tai-lieu`,
+      req.body,
+    );
+  });
+
+  app.put<{ Params: { segment: string; id: string } }>(
+    '/bff/noi-bo/:segment/tai-lieu/:id',
+    async (req, reply) => {
+      if (!isAllowedInternalSegment(req.params.segment) || !UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Tham số tài liệu nội bộ không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'PUT',
+        `/api/v1/noi-bo/${req.params.segment}/tai-lieu/${req.params.id}`,
+        req.body,
+      );
+    },
+  );
+
+  app.delete<{ Params: { segment: string; id: string } }>(
+    '/bff/noi-bo/:segment/tai-lieu/:id',
+    async (req, reply) => {
+      if (!isAllowedInternalSegment(req.params.segment) || !UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Tham số tài liệu nội bộ không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'DELETE',
+        `/api/v1/noi-bo/${req.params.segment}/tai-lieu/${req.params.id}`,
+      );
+    },
+  );
+
+  // ── Module 09: LMS Integration & System Sync allowlisted BFF routes ──
+  app.get('/bff/lms/overview', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/lms-integration/overview'),
+  );
+
+  app.get('/bff/lms/course-mappings', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'status',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/lms-integration/course-mappings${qs}`);
+  });
+
+  app.put<{ Params: { courseId: string } }>(
+    '/bff/lms/course-mappings/:courseId',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.courseId)) {
+        return reply.status(400).send({ success: false, message: 'Mã khóa học không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'PUT',
+        `/api/v1/lms-integration/course-mappings/${req.params.courseId}`,
+        req.body,
+      );
+    },
+  );
+
+  app.get('/bff/lms/outbox', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'status',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/lms-integration/outbox${qs}`);
+  });
+
+  app.post<{ Params: { outboxId: string } }>(
+    '/bff/lms/outbox/:outboxId/retry',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.outboxId)) {
+        return reply.status(400).send({ success: false, message: 'Mã bản ghi outbox không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/lms-integration/outbox/${req.params.outboxId}/retry`,
+      );
+    },
+  );
+
+  app.post('/bff/lms/outbox/dispatch', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['batchSize']);
+    return proxyAuthorized(req, reply, 'POST', `/api/v1/lms-integration/outbox/dispatch${qs}`);
+  });
+
+  app.get('/bff/system/sync/runs', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'sourceSystem',
+      'entityType',
+      'status',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/system/sync/runs${qs}`);
+  });
+
+  app.get('/bff/system/sync/dead-letters', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'sourceSystem',
+      'resolved',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/system/sync/dead-letters${qs}`);
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/bff/system/sync/dead-letters/:id/retry',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã dead-letter không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/system/sync/dead-letters/${req.params.id}/retry`,
       );
     },
   );

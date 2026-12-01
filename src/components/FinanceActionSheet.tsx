@@ -85,6 +85,9 @@ export function FinanceActionSheet({
   const [businessUnitId, setBusinessUnitId] = useState<string>('');
   const [title, setTitle] = useState<string>('');
   const [description, setDescription] = useState<string>('');
+  const [paymentMethod, setPaymentMethod] = useState<'BankTransfer' | 'Cash'>('BankTransfer');
+  const [transferReference, setTransferReference] = useState<string>('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
   const [recurrence, setRecurrence] = useState<'None' | 'Monthly'>('None');
   const [confirmStep, setConfirmStep] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -178,15 +181,30 @@ export function FinanceActionSheet({
       }
 
       if (mode === 'payTeacher' && teacher) {
-        await bffApi.payTeacher({
+        const updatedTeacher = await bffApi.payTeacher({
           employeeId: teacher.employeeId,
           amount,
           applyAdvanceAmount: applyAdvance,
           paidAt: isoDate,
           description: description.trim() || `Thanh toán công giảng dạy ${teacher.teacherName}`,
           idempotencyKey,
+          paymentMethod,
+          transferReference: transferReference.trim() || null,
         });
-        onSuccess(`Đã ghi nhận trả công ${teacher.teacherName} (${formatVnd(amount + applyAdvance)}).`);
+
+        let proofSuffix = '';
+        if (proofFile && updatedTeacher.latestPaymentId) {
+          try {
+            await bffApi.uploadTeacherPaymentProof(updatedTeacher.latestPaymentId, proofFile);
+            proofSuffix = ' · Đã tải chứng từ chuyển khoản lên Cloudinary.';
+          } catch (proofErr) {
+            const msg = proofErr instanceof Error ? proofErr.message : 'Lỗi tải chứng từ';
+            proofSuffix = ` · Lưu ý: chưa tải được bill (${msg}), có thể tải lại ở Lịch sử trả công.`;
+          }
+        }
+        onSuccess(
+          `Đã ghi nhận trả công ${teacher.teacherName} (${formatVnd(amount + applyAdvance)})${proofSuffix}`,
+        );
         return;
       }
 
@@ -399,6 +417,54 @@ export function FinanceActionSheet({
                   onChange={(e) => setApplyAdvance(parseMoneyInput(e.target.value))}
                 />
               </label>
+            )}
+
+            {mode === 'payTeacher' && (
+              <>
+                <div className="row-2">
+                  <label className="field">
+                    <span className="field__label">Hình thức chi</span>
+                    <select
+                      className="field__select"
+                      value={paymentMethod}
+                      onChange={(e) =>
+                        setPaymentMethod(e.target.value as 'BankTransfer' | 'Cash')
+                      }
+                    >
+                      <option value="BankTransfer">Chuyển khoản</option>
+                      <option value="Cash">Tiền mặt</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span className="field__label">Mã tham chiếu CK</span>
+                    <input
+                      className="field__input"
+                      value={transferReference}
+                      onChange={(e) => setTransferReference(e.target.value)}
+                      placeholder="Mã GD ngân hàng"
+                    />
+                  </label>
+                </div>
+                <label className="field">
+                  <span className="field__label">Ảnh / PDF bill chuyển khoản (tùy chọn, ≤ 15 MB)</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="field__input"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] ?? null;
+                      if (f && f.size > 15 * 1024 * 1024) {
+                        setError('Tệp chứng từ vượt quá 15 MB.');
+                        e.target.value = '';
+                        setProofFile(null);
+                        return;
+                      }
+                      setError(null);
+                      setProofFile(f);
+                    }}
+                  />
+                </label>
+              </>
             )}
 
             <div className="row-2">

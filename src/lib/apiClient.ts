@@ -4,41 +4,87 @@ import type {
 } from './webauthn';
 import type {
   ApiResponse,
+  AssignStaffRequest,
+  AttendanceRecordDto,
+  AttendanceSummaryDto,
   CancelCscaLessonSessionRequest,
   CashAccountDto,
+  ChangePasswordRequest,
   CompanyFinancialOverviewDto,
   CourseDto,
+  CreateAttendanceRecordRequest,
   CreateCourseRequest,
   CreateCscaClassRequest,
   CreateCscaLessonSessionRequest,
   CreateCscaScheduleRequest,
+  CreateDepartmentRequest,
+  CreateEmployeeRequest,
   CreateFinanceTransactionRequest,
+  CreateInterviewCustomerRequest,
+  CreatePayrollAdjustmentRequest,
+  CreatePayrollPeriodRequest,
+  CreatePayrollWorkEntryRequest,
   CreatePlannedCashMovementRequest,
+  CreateQuestionRequest,
   CscaClassDetailDto,
   CscaClassDto,
   CscaLessonAttendanceDto,
   CscaLessonSessionDto,
   CscaScheduleDto,
+  CscaStaffDto,
   CscaStudentDirectoryDto,
   CscaStudentDto,
+  DeadLetterDto,
+  DepartmentDto,
+  EdTechCustomerSummaryDto,
+  EdTechSubscriptionDto,
+  EmployeeDetailDto,
+  EmployeeDto,
+  EmployeePaymentDetailsDto,
   EnrollStudentRequest,
   FinanceAuditEntryDto,
   FinanceCategoryDto,
   FinanceTransactionDto,
   FinanceWorkspaceReportDto,
+  ForgotPasswordRequest,
   GenerateCscaLessonSessionsRequest,
+  InternalCustomerDto,
+  InternalResourceDto,
+  InterviewCustomerDto,
+  InterviewFinancialSummaryDto,
   IssueTeacherAdvanceRequest,
+  LmsCourseMappingDto,
+  LmsIntegrationOverviewDto,
+  LmsOutboxItemDto,
   PaginatedResult,
+  PayrollAdjustmentDto,
+  PayrollCalculationResultDto,
+  PayrollPeriodDetailDto,
+  PayrollPeriodDto,
+  PayrollWorkEntryDto,
+  PayslipDto,
   PayTeacherRequest,
   PlannedCashMovementDto,
+  QuestionDto,
   RecordStudentReceiptRequest,
   RecordStudentRefundRequest,
   ReturnTeacherAdvanceRequest,
   StudentReceivableDto,
+  SyncRunDto,
   TeacherCostWorkspaceDto,
+  TeacherPaymentHistoryDto,
+  TeacherPaymentProofDto,
+  TeacherPayrollFullEditResultDto,
+  UpdateCscaClassRequest,
+  UpdateCscaStaffRequest,
+  UpdateEmployeeRequest,
   UpdateStudentPaymentRequest,
   UpdateStudentReceivableRequest,
+  UpdateTeacherPayrollFullRequest,
   UpsertCscaLessonAttendanceRequest,
+  UpsertInternalCustomerRequest,
+  UpsertInternalResourceRequest,
+  UpsertLmsCourseMappingRequest,
   UserDto,
 } from '../types/api';
 
@@ -73,7 +119,7 @@ async function requestBff<T>(
       Accept: 'application/json',
       ...(init.headers as Record<string, string> | undefined),
     };
-    if (init.body !== undefined) {
+    if (init.body !== undefined && !(init.body instanceof FormData)) {
       headers['Content-Type'] = 'application/json';
     }
 
@@ -704,5 +750,673 @@ export const bffApi = {
       throw new ApiClientError(res.message || 'Hủy kế hoạch thất bại.', 400);
     }
     return res.data;
+  },
+
+  // ── HR Employees, Departments & CSCA Class Staff ──
+  async getEmployees(params?: {
+    search?: string;
+    departmentId?: string;
+    status?: string;
+    segment?: string;
+    pageIndex?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResult<EmployeeDto>> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.departmentId) qs.set('departmentId', params.departmentId);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.segment) qs.set('segment', params.segment);
+    qs.set('pageIndex', String(params?.pageIndex ?? 1));
+    qs.set('pageSize', String(params?.pageSize ?? 200));
+    const res = await requestBff<PaginatedResult<EmployeeDto>>(`/bff/employees?${qs.toString()}`);
+    return (
+      res.data ?? {
+        items: [],
+        totalCount: 0,
+        pageIndex: 1,
+        pageSize: 200,
+        totalPages: 0,
+      }
+    );
+  },
+
+  async getNextEmployeeCode(): Promise<string> {
+    const res = await requestBff<string>('/bff/employees/next-code');
+    return res.data ?? '';
+  },
+
+  async getEmployeeById(id: string): Promise<EmployeeDetailDto> {
+    const res = await requestBff<EmployeeDetailDto>(`/bff/employees/${id}`);
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Không tìm thấy nhân sự.', 404);
+    }
+    return res.data;
+  },
+
+  async getEmployeePaymentDetails(id: string): Promise<EmployeePaymentDetailsDto> {
+    const res = await requestBff<EmployeePaymentDetailsDto>(`/bff/employees/${id}/payment-details`);
+    return (
+      res.data ?? {
+        employeeId: id,
+        bankName: null,
+        bankAccountNumber: null,
+        bankAccountHolder: null,
+      }
+    );
+  },
+
+  async createEmployee(payload: CreateEmployeeRequest): Promise<EmployeeDto> {
+    const res = await requestBff<EmployeeDto>('/bff/employees', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tạo nhân sự thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async updateEmployee(id: string, payload: UpdateEmployeeRequest): Promise<EmployeeDto> {
+    const res = await requestBff<EmployeeDto>(`/bff/employees/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Cập nhật nhân sự thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async deleteEmployee(id: string): Promise<boolean> {
+    const res = await requestBff<boolean>(`/bff/employees/${id}`, { method: 'DELETE' });
+    return Boolean(res.data);
+  },
+
+  async getDepartments(): Promise<DepartmentDto[]> {
+    const res = await requestBff<DepartmentDto[]>('/bff/departments');
+    return res.data ?? [];
+  },
+
+  async createDepartment(payload: CreateDepartmentRequest): Promise<DepartmentDto> {
+    const res = await requestBff<DepartmentDto>('/bff/departments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tạo phòng ban thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async assignClassStaff(classId: string, payload: AssignStaffRequest): Promise<CscaStaffDto> {
+    const res = await requestBff<CscaStaffDto>(`/bff/csca/classes/${classId}/staff`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Phân công nhân sự thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async updateClassStaff(
+    classId: string,
+    staffId: string,
+    payload: UpdateCscaStaffRequest,
+  ): Promise<CscaStaffDto> {
+    const res = await requestBff<CscaStaffDto>(
+      `/bff/csca/classes/${classId}/staff/${staffId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Cập nhật phân công thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async removeClassStaff(classId: string, staffId: string): Promise<boolean> {
+    const res = await requestBff<boolean>(`/bff/csca/classes/${classId}/staff/${staffId}`, {
+      method: 'DELETE',
+    });
+    return Boolean(res.data);
+  },
+
+  // ── HR Payroll & Attendance ──
+  async getPayrollPeriods(params?: {
+    year?: number;
+    status?: string;
+    segment?: string;
+    pageIndex?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResult<PayrollPeriodDto>> {
+    const qs = new URLSearchParams();
+    if (params?.year) qs.set('year', String(params.year));
+    if (params?.status) qs.set('status', params.status);
+    if (params?.segment) qs.set('segment', params.segment);
+    qs.set('pageIndex', String(params?.pageIndex ?? 1));
+    qs.set('pageSize', String(params?.pageSize ?? 50));
+    const res = await requestBff<PaginatedResult<PayrollPeriodDto>>(
+      `/bff/payroll/periods?${qs.toString()}`,
+    );
+    return (
+      res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 50, totalPages: 0 }
+    );
+  },
+
+  async createPayrollPeriod(payload: CreatePayrollPeriodRequest): Promise<PayrollPeriodDto> {
+    const res = await requestBff<PayrollPeriodDto>('/bff/payroll/periods', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tạo kỳ lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async getPayrollPeriodById(id: string): Promise<PayrollPeriodDetailDto> {
+    const res = await requestBff<PayrollPeriodDetailDto>(`/bff/payroll/periods/${id}`);
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Không tìm thấy kỳ lương.', 404);
+    }
+    return res.data;
+  },
+
+  async calculatePayroll(periodId: string): Promise<PayrollCalculationResultDto> {
+    const res = await requestBff<PayrollCalculationResultDto>(
+      `/bff/payroll/periods/${periodId}/calculate`,
+      { method: 'POST' },
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tính lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async submitPayrollForReview(periodId: string, comments?: string): Promise<PayrollPeriodDto> {
+    const res = await requestBff<PayrollPeriodDto>(
+      `/bff/payroll/periods/${periodId}/submit-review`,
+      { method: 'POST', body: JSON.stringify({ comments: comments || null }) },
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Gửi duyệt kỳ lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async approvePayroll(periodId: string, comments?: string): Promise<PayrollPeriodDto> {
+    const res = await requestBff<PayrollPeriodDto>(`/bff/payroll/periods/${periodId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ comments: comments || null }),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Phê duyệt kỳ lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async markPayrollPaid(periodId: string, comments?: string): Promise<PayrollPeriodDto> {
+    const res = await requestBff<PayrollPeriodDto>(`/bff/payroll/periods/${periodId}/mark-paid`, {
+      method: 'POST',
+      body: JSON.stringify({ comments: comments || null }),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Xác nhận chi lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async publishPayroll(periodId: string, comments?: string): Promise<PayrollPeriodDto> {
+    const res = await requestBff<PayrollPeriodDto>(`/bff/payroll/periods/${periodId}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ comments: comments || null }),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Phát hành phiếu lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async cancelPayrollPeriod(periodId: string, comments?: string): Promise<PayrollPeriodDto> {
+    const res = await requestBff<PayrollPeriodDto>(`/bff/payroll/periods/${periodId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ comments: comments || null }),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Hủy kỳ lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async getPayrollWorkEntries(periodId: string): Promise<PayrollWorkEntryDto[]> {
+    const res = await requestBff<PayrollWorkEntryDto[]>(
+      `/bff/payroll/periods/${periodId}/work-entries`,
+    );
+    return res.data ?? [];
+  },
+
+  async addPayrollWorkEntry(
+    periodId: string,
+    payload: CreatePayrollWorkEntryRequest,
+  ): Promise<PayrollWorkEntryDto> {
+    const res = await requestBff<PayrollWorkEntryDto>(
+      `/bff/payroll/periods/${periodId}/work-entries`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Thêm đầu việc thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async voidPayrollWorkEntry(entryId: string): Promise<boolean> {
+    const res = await requestBff<boolean>(`/bff/payroll/work-entries/${entryId}/void`, {
+      method: 'POST',
+    });
+    return Boolean(res.data);
+  },
+
+  async addPayrollAdjustment(
+    periodId: string,
+    payload: CreatePayrollAdjustmentRequest,
+  ): Promise<PayrollAdjustmentDto> {
+    const res = await requestBff<PayrollAdjustmentDto>(
+      `/bff/payroll/periods/${periodId}/adjustments`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Thêm điều chỉnh lương thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async deletePayrollAdjustment(adjustmentId: string): Promise<boolean> {
+    const res = await requestBff<boolean>(`/bff/payroll/adjustments/${adjustmentId}`, {
+      method: 'DELETE',
+    });
+    return Boolean(res.data);
+  },
+
+  async getMyPayslips(pageIndex = 1, pageSize = 20): Promise<PaginatedResult<PayslipDto>> {
+    const res = await requestBff<PaginatedResult<PayslipDto>>(
+      `/bff/payroll/my-payslips?pageIndex=${pageIndex}&pageSize=${pageSize}`,
+    );
+    return (
+      res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 20, totalPages: 0 }
+    );
+  },
+
+  async getAttendanceRecords(params?: {
+    fromDate?: string;
+    toDate?: string;
+    employeeId?: string;
+    status?: string;
+    pageSize?: number;
+  }): Promise<PaginatedResult<AttendanceRecordDto>> {
+    const qs = new URLSearchParams();
+    if (params?.fromDate) qs.set('fromDate', params.fromDate);
+    if (params?.toDate) qs.set('toDate', params.toDate);
+    if (params?.employeeId) qs.set('employeeId', params.employeeId);
+    if (params?.status) qs.set('status', params.status);
+    qs.set('pageSize', String(params?.pageSize ?? 100));
+    const res = await requestBff<PaginatedResult<AttendanceRecordDto>>(
+      `/bff/attendance?${qs.toString()}`,
+    );
+    return (
+      res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 100, totalPages: 0 }
+    );
+  },
+
+  async getAttendanceSummary(params?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<AttendanceSummaryDto> {
+    const qs = new URLSearchParams();
+    if (params?.fromDate) qs.set('fromDate', params.fromDate);
+    if (params?.toDate) qs.set('toDate', params.toDate);
+    const res = await requestBff<AttendanceSummaryDto>(
+      `/bff/attendance/summary?${qs.toString()}`,
+    );
+    return (
+      res.data ?? {
+        totalRecords: 0,
+        presentCount: 0,
+        lateCount: 0,
+        absentCount: 0,
+        leaveCount: 0,
+        totalWorkHours: 0,
+      }
+    );
+  },
+
+  async recordAttendance(payload: CreateAttendanceRecordRequest): Promise<AttendanceRecordDto> {
+    const res = await requestBff<AttendanceRecordDto>('/bff/attendance', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Ghi nhận chấm công thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  // ── Change Password ──
+  async changePassword(payload: ChangePasswordRequest): Promise<string> {
+    const res = await requestBff<string>('/bff/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.message || 'Đổi mật khẩu thành công.';
+  },
+
+  // ── Module 08: Interview, EdTech & Internal Data ──
+  async getInterviewCustomers(params?: {
+    search?: string;
+    pageSize?: number;
+  }): Promise<PaginatedResult<InterviewCustomerDto>> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    qs.set('pageSize', String(params?.pageSize ?? 100));
+    const res = await requestBff<PaginatedResult<InterviewCustomerDto>>(
+      `/bff/interview/customers?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 100, totalPages: 0 };
+  },
+
+  async getInterviewFinancialSummary(): Promise<InterviewFinancialSummaryDto> {
+    const res = await requestBff<InterviewFinancialSummaryDto>('/bff/interview/financial-summary');
+    return res.data ?? { totalCustomers: 0, paidCustomers: 0, totalRevenue: 0 };
+  },
+
+  async createInterviewCustomer(
+    payload: CreateInterviewCustomerRequest,
+  ): Promise<InterviewCustomerDto> {
+    const res = await requestBff<InterviewCustomerDto>('/bff/interview/customers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tạo khách Interview thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async updateInterviewCustomer(
+    id: string,
+    payload: CreateInterviewCustomerRequest,
+  ): Promise<InterviewCustomerDto> {
+    const res = await requestBff<InterviewCustomerDto>(`/bff/interview/customers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Cập nhật khách Interview thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async deleteInterviewCustomer(id: string): Promise<boolean> {
+    const res = await requestBff<boolean>(`/bff/interview/customers/${id}`, { method: 'DELETE' });
+    return Boolean(res.data);
+  },
+
+  async getQuestions(params?: {
+    search?: string;
+    difficulty?: string;
+    pageSize?: number;
+  }): Promise<PaginatedResult<QuestionDto>> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.difficulty) qs.set('difficulty', params.difficulty);
+    qs.set('pageSize', String(params?.pageSize ?? 50));
+    const res = await requestBff<PaginatedResult<QuestionDto>>(
+      `/bff/edtech/questions?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 50, totalPages: 0 };
+  },
+
+  async createQuestion(payload: CreateQuestionRequest): Promise<QuestionDto> {
+    const res = await requestBff<QuestionDto>('/bff/edtech/questions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tạo câu hỏi thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async publishQuestionVersion(versionId: string, notes?: string): Promise<boolean> {
+    await requestBff(`/bff/edtech/questions/versions/${versionId}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ notes: notes || null }),
+    });
+    return true;
+  },
+
+  async getEdTechCustomers(search?: string): Promise<PaginatedResult<EdTechCustomerSummaryDto>> {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    if (search) qs.set('search', search);
+    const res = await requestBff<PaginatedResult<EdTechCustomerSummaryDto>>(
+      `/bff/edtech/customers?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 50, totalPages: 0 };
+  },
+
+  async getEdTechSubscriptions(status?: string): Promise<PaginatedResult<EdTechSubscriptionDto>> {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    if (status) qs.set('status', status);
+    const res = await requestBff<PaginatedResult<EdTechSubscriptionDto>>(
+      `/bff/edtech/subscriptions?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 50, totalPages: 0 };
+  },
+
+  async getInternalCustomers(
+    segment = 'cong-nghe-giao-duc',
+    search?: string,
+  ): Promise<PaginatedResult<InternalCustomerDto>> {
+    const qs = new URLSearchParams({ pageSize: '100' });
+    if (search) qs.set('search', search);
+    const res = await requestBff<PaginatedResult<InternalCustomerDto>>(
+      `/bff/noi-bo/${segment}/khach-hang?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 100, totalPages: 0 };
+  },
+
+  async createInternalCustomer(
+    payload: UpsertInternalCustomerRequest,
+    segment = 'cong-nghe-giao-duc',
+  ): Promise<InternalCustomerDto> {
+    const res = await requestBff<InternalCustomerDto>(`/bff/noi-bo/${segment}/khach-hang`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tạo khách nội bộ thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async deleteInternalCustomer(id: string, segment = 'cong-nghe-giao-duc'): Promise<boolean> {
+    const res = await requestBff<boolean>(`/bff/noi-bo/${segment}/khach-hang/${id}`, {
+      method: 'DELETE',
+    });
+    return Boolean(res.data);
+  },
+
+  async getInternalResources(
+    segment = 'cong-nghe-giao-duc',
+    search?: string,
+  ): Promise<PaginatedResult<InternalResourceDto>> {
+    const qs = new URLSearchParams({ pageSize: '100' });
+    if (search) qs.set('search', search);
+    const res = await requestBff<PaginatedResult<InternalResourceDto>>(
+      `/bff/noi-bo/${segment}/tai-lieu?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 100, totalPages: 0 };
+  },
+
+  async createInternalResource(
+    payload: UpsertInternalResourceRequest,
+    segment = 'cong-nghe-giao-duc',
+  ): Promise<InternalResourceDto> {
+    const res = await requestBff<InternalResourceDto>(`/bff/noi-bo/${segment}/tai-lieu`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tạo tài liệu nội bộ thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async deleteInternalResource(id: string, segment = 'cong-nghe-giao-duc'): Promise<boolean> {
+    const res = await requestBff<boolean>(`/bff/noi-bo/${segment}/tai-lieu/${id}`, {
+      method: 'DELETE',
+    });
+    return Boolean(res.data);
+  },
+
+  // ── Module 09: LMS Integration & System Sync ──
+  async getLmsOverview(): Promise<LmsIntegrationOverviewDto> {
+    const res = await requestBff<LmsIntegrationOverviewDto>('/bff/lms/overview');
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Không thể tải trạng thái LMS.', 400);
+    }
+    return res.data;
+  },
+
+  async getLmsCourseMappings(search?: string): Promise<PaginatedResult<LmsCourseMappingDto>> {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    if (search) qs.set('search', search);
+    const res = await requestBff<PaginatedResult<LmsCourseMappingDto>>(
+      `/bff/lms/course-mappings?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 50, totalPages: 0 };
+  },
+
+  async upsertLmsCourseMapping(
+    courseId: string,
+    payload: UpsertLmsCourseMappingRequest,
+  ): Promise<LmsCourseMappingDto> {
+    const res = await requestBff<LmsCourseMappingDto>(`/bff/lms/course-mappings/${courseId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Lưu mapping khóa học LMS thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async getLmsOutbox(status?: string): Promise<PaginatedResult<LmsOutboxItemDto>> {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    if (status) qs.set('status', status);
+    const res = await requestBff<PaginatedResult<LmsOutboxItemDto>>(
+      `/bff/lms/outbox?${qs.toString()}`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 50, totalPages: 0 };
+  },
+
+  async retryLmsOutbox(outboxId: string): Promise<LmsOutboxItemDto> {
+    const res = await requestBff<LmsOutboxItemDto>(`/bff/lms/outbox/${outboxId}/retry`, {
+      method: 'POST',
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Không thể retry outbox LMS.', 400);
+    }
+    return res.data;
+  },
+
+  async dispatchLmsOutbox(batchSize = 20): Promise<{ message: string }> {
+    const res = await requestBff<unknown>(`/bff/lms/outbox/dispatch?batchSize=${batchSize}`, {
+      method: 'POST',
+    });
+    return { message: res.message || 'Đã xử lý hàng chờ LMS.' };
+  },
+
+  async getSyncRuns(): Promise<PaginatedResult<SyncRunDto>> {
+    const res = await requestBff<PaginatedResult<SyncRunDto>>(
+      '/bff/system/sync/runs?pageSize=30',
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 30, totalPages: 0 };
+  },
+
+  async getDeadLetters(resolved = false): Promise<PaginatedResult<DeadLetterDto>> {
+    const res = await requestBff<PaginatedResult<DeadLetterDto>>(
+      `/bff/system/sync/dead-letters?resolved=${resolved}&pageSize=30`,
+    );
+    return res.data ?? { items: [], totalCount: 0, pageIndex: 1, pageSize: 30, totalPages: 0 };
+  },
+
+  async retryDeadLetter(id: string): Promise<boolean> {
+    await requestBff(`/bff/system/sync/dead-letters/${id}/retry`, { method: 'POST' });
+    return true;
+  },
+
+  // ── v2.7.2 / v2.7.3 Teacher Proof Upload, Payroll Full Edit, Class Update & Forgot Password ──
+  async uploadTeacherPaymentProof(paymentId: string, file: File): Promise<TeacherPaymentProofDto> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const res = await requestBff<TeacherPaymentProofDto>(
+      `/bff/finance/workspace/teacher-payments/${paymentId}/proof`,
+      { method: 'POST', body: form },
+      45_000,
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Tải chứng từ chuyển khoản thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async retryTeacherPaymentLmsSync(paymentId: string): Promise<TeacherPaymentHistoryDto> {
+    const res = await requestBff<TeacherPaymentHistoryDto>(
+      `/bff/finance/workspace/teacher-payments/${paymentId}/retry-lms-sync`,
+      { method: 'POST' },
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Đồng bộ lại phiếu trả công sang LMS thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async updateTeacherPayrollFull(
+    employeeId: string,
+    payload: UpdateTeacherPayrollFullRequest,
+  ): Promise<TeacherPayrollFullEditResultDto> {
+    const res = await requestBff<TeacherPayrollFullEditResultDto>(
+      `/bff/finance/workspace/teacher-payroll/${employeeId}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    );
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Cập nhật bảng lương giáo viên thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async updateClass(classId: string, payload: UpdateCscaClassRequest): Promise<CscaClassDto> {
+    const res = await requestBff<CscaClassDto>(`/bff/csca/classes/${classId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    if (!res.data) {
+      throw new ApiClientError(res.message || 'Cập nhật lớp học thất bại.', 400);
+    }
+    return res.data;
+  },
+
+  async forgotPassword(payload: ForgotPasswordRequest): Promise<string> {
+    const res = await requestBff<string>('/bff/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return (
+      res.message ||
+      'Yêu cầu cấp lại mật khẩu đã được gửi đến Quản trị viên Tổng công ty.'
+    );
   },
 };

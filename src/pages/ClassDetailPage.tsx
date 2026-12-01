@@ -1,17 +1,19 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ClassStaffSheet } from '../components/ClassStaffSheet';
 import { useOnlineStatus } from '../components/OfflineBanner';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { bffApi } from '../lib/apiClient';
+import { formatStaffRoleLabel, isMirrorRecordClass } from '../lib/staff';
 import {
   formatBatchLabel,
   formatVnd,
   getClassCategory,
   getTodayDateInputValue,
 } from '../lib/tuition';
-import { PERMISSIONS, type CscaLessonSessionDto } from '../types/api';
+import { PERMISSIONS, type CscaLessonSessionDto, type CscaStaffDto } from '../types/api';
 
 type ClassDetailTab = 'students' | 'sessions' | 'schedules';
 
@@ -63,9 +65,24 @@ export function ClassDetailPage() {
 
   const canManageClasses = hasPermission(PERMISSIONS.CscaClassesManage);
   const canManageStudents = hasPermission(PERMISSIONS.CscaStudentsManage);
+  const canViewEmployees = hasPermission(PERMISSIONS.EmployeesView);
 
   const [tab, setTab] = useState<ClassDetailTab>('students');
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+  const [staffSheetOpen, setStaffSheetOpen] = useState(false);
+  const [editingStaff, setEditingStaff] = useState<CscaStaffDto | null>(null);
+  const [confirmRemoveStaffId, setConfirmRemoveStaffId] = useState<string | null>(null);
+
+  // Edit / Delete class state
+  const [editClassOpen, setEditClassOpen] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editBatch, setEditBatch] = useState('');
+  const [editSchedule, setEditSchedule] = useState('');
+  const [editTuition, setEditTuition] = useState('0');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editEndDate, setEditEndDate] = useState('');
+  const [editStatus, setEditStatus] = useState('Active');
+  const [confirmDeleteClass, setConfirmDeleteClass] = useState(false);
 
   // Sheet states
   const [sheetMode, setSheetMode] = useState<
@@ -117,8 +134,17 @@ export function ClassDetailPage() {
     staleTime: 15_000,
   });
 
+  const employeesQuery = useQuery({
+    queryKey: ['employees', 'WORKING', 'ALL'],
+    queryFn: () => bffApi.getEmployees({ status: 'WORKING', pageSize: 200 }),
+    enabled: Boolean(canManageClasses && canViewEmployees),
+    staleTime: 30_000,
+  });
+
   const detail = detailQuery.data;
   const sessions = sessionsQuery.data ?? [];
+  const employees = employeesQuery.data?.items ?? [];
+  const mirrorRecord = detail ? isMirrorRecordClass(detail) : false;
 
   const refreshAll = async () => {
     await Promise.all([
@@ -126,6 +152,96 @@ export function ClassDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['csca-class-sessions', classId] }),
       queryClient.invalidateQueries({ queryKey: ['csca-classes'] }),
     ]);
+  };
+
+  const handleRemoveStaff = async (staff: CscaStaffDto) => {
+    setBanner(null);
+    setBusy(true);
+    try {
+      await bffApi.removeClassStaff(classId, staff.id);
+      setConfirmRemoveStaffId(null);
+      await refreshAll();
+      setBanner({
+        type: 'success',
+        text: `Đã hủy phân công ${staff.employeeName} khỏi lớp.`,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Không thể hủy phân công nhân sự.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditClass = () => {
+    if (!detail) return;
+    setEditName(detail.name);
+    setEditBatch(detail.batch ?? '');
+    setEditSchedule(detail.schedule ?? '');
+    setEditTuition(String(detail.tuitionFee ?? 0));
+    setEditStartDate(detail.startDate ? detail.startDate.slice(0, 10) : '');
+    setEditEndDate(detail.endDate ? detail.endDate.slice(0, 10) : '');
+    setEditStatus(detail.status || 'Active');
+    setConfirmDeleteClass(false);
+    setEditClassOpen(true);
+  };
+
+  const handleSaveClassEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    if (!editName.trim()) {
+      setBanner({ type: 'danger', text: 'Tên lớp học không được để trống.' });
+      return;
+    }
+    const parsedTuition = detail.isTrial ? 0 : Math.max(0, Number(editTuition || '0'));
+    setBusy(true);
+    setBanner(null);
+    try {
+      await bffApi.updateClass(classId, {
+        name: editName.trim(),
+        batch: editBatch.trim(),
+        schedule: editSchedule.trim(),
+        tuitionFee: parsedTuition,
+        startDate: editStartDate ? `${editStartDate}T00:00:00Z` : null,
+        endDate: editEndDate ? `${editEndDate}T00:00:00Z` : null,
+        status: editStatus,
+        courseId: detail.courseId ?? null,
+        isTrial: detail.isTrial,
+        classType: detail.classType ?? null,
+        recordingContentMode: detail.recordingContentMode ?? null,
+        sourceClassId: detail.sourceClassId ?? null,
+      });
+      setEditClassOpen(false);
+      await refreshAll();
+      setBanner({ type: 'success', text: 'Đã cập nhật thông tin lớp học.' });
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Không thể cập nhật thông tin lớp học.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteClass = async () => {
+    setBusy(true);
+    setBanner(null);
+    try {
+      await bffApi.deleteClass(classId);
+      await queryClient.invalidateQueries({ queryKey: ['csca-classes'] });
+      navigate('/classes', { replace: true });
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Không thể xóa lớp học này.',
+      });
+      setEditClassOpen(false);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleAddSchedule = async (e: React.FormEvent) => {
@@ -406,18 +522,139 @@ export function ClassDetailPage() {
             )}
           </div>
 
-          {canManageStudents && (
-            <button
-              type="button"
-              className="btn btn--primary btn--full"
-              onClick={() =>
-                navigate('/students/new', {
-                  state: { defaultClassId: detail.id },
-                })
-              }
-            >
-              + Ghi danh học viên vào lớp này
-            </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {canManageStudents && (
+              <button
+                type="button"
+                className="btn btn--primary"
+                style={{ flex: 1 }}
+                onClick={() =>
+                  navigate('/students/new', {
+                    state: { defaultClassId: detail.id },
+                  })
+                }
+              >
+                + Ghi danh học viên
+              </button>
+            )}
+            {canManageClasses && (
+              <button
+                type="button"
+                className="btn btn--secondary"
+                disabled={!online}
+                onClick={openEditClass}
+              >
+                Sửa lớp
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* CLASS STAFF / TEACHERS CARD */}
+        <section className="card" aria-label="Giảng viên và nhân sự lớp">
+          <div className="card-heading">
+            <div>
+              <h2 className="card-title">Giảng viên & nhân sự lớp ({detail.staff.length})</h2>
+            </div>
+            {canManageClasses && canViewEmployees && !mirrorRecord && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={!online}
+                onClick={() => {
+                  setEditingStaff(null);
+                  setStaffSheetOpen(true);
+                }}
+              >
+                + Phân công
+              </button>
+            )}
+          </div>
+
+          {mirrorRecord ? (
+            <div className="alert alert--info" style={{ margin: 0 }}>
+              Lớp Record này kế thừa giảng viên từ lớp LIVE nguồn nên không phân công riêng.
+            </div>
+          ) : detail.staff.length === 0 ? (
+            <div className="card__hint">Chưa phân công giáo viên hoặc trợ giảng cho lớp này.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {detail.staff.map((st) => (
+                <div
+                  key={st.id}
+                  style={{
+                    border: '1px solid var(--moly-border)',
+                    borderRadius: 12,
+                    padding: '10px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    background: '#fafdff',
+                  }}
+                >
+                  <div className="header-row">
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>{st.employeeName}</div>
+                      <div className="card__hint" style={{ marginTop: 1 }}>
+                        {st.employeeCode}
+                        {st.compensationRate > 0 ? ` · ${formatVnd(st.compensationRate)}/h` : ' · Theo đơn giá hồ sơ'}
+                      </div>
+                    </div>
+                    <span className="pill pill--soft">{formatStaffRoleLabel(st.roleInClass)}</span>
+                  </div>
+                  {st.notes && (
+                    <div style={{ fontSize: 12.5, color: 'var(--moly-muted)' }}>{st.notes}</div>
+                  )}
+                  {canManageClasses && (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        style={{ flex: 1, minHeight: 34 }}
+                        disabled={!online || busy}
+                        onClick={() => {
+                          setEditingStaff(st);
+                          setStaffSheetOpen(true);
+                        }}
+                      >
+                        Sửa
+                      </button>
+                      {confirmRemoveStaffId === st.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            style={{ minHeight: 34 }}
+                            onClick={() => setConfirmRemoveStaffId(null)}
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--danger btn--sm"
+                            style={{ minHeight: 34 }}
+                            disabled={busy}
+                            onClick={() => handleRemoveStaff(st)}
+                          >
+                            Xác nhận gỡ
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          style={{ flex: 1, minHeight: 34, color: 'var(--moly-danger)' }}
+                          disabled={!online || busy}
+                          onClick={() => setConfirmRemoveStaffId(st.id)}
+                        >
+                          Gỡ khỏi lớp
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
         </section>
 
@@ -878,6 +1115,168 @@ export function ClassDetailPage() {
                 </button>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      <ClassStaffSheet
+        key={editingStaff?.id ?? (staffSheetOpen ? 'assign-new' : 'closed')}
+        open={staffSheetOpen}
+        classId={classId}
+        classLabel={`${detail.code} · ${detail.name}`}
+        editingStaff={editingStaff}
+        existingStaff={detail.staff}
+        employees={employees}
+        onClose={() => {
+          setStaffSheetOpen(false);
+          setEditingStaff(null);
+        }}
+        onSaved={async (saved, isEdit) => {
+          setStaffSheetOpen(false);
+          setEditingStaff(null);
+          await refreshAll();
+          setBanner({
+            type: 'success',
+            text: isEdit
+              ? `Đã cập nhật phân công ${saved.employeeName}.`
+              : `Đã phân công ${saved.employeeName} vào lớp.`,
+          });
+        }}
+      />
+
+      {editClassOpen && (
+        <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Sửa thông tin lớp học">
+          <div className="sheet" style={{ maxHeight: '88dvh', overflowY: 'auto' }}>
+            <div className="sheet__handle" aria-hidden="true" />
+            <div className="header-row">
+              <div>
+                <div className="eyebrow">{detail.code}</div>
+                <h2 className="sheet__title" style={{ margin: '2px 0 0' }}>
+                  Sửa thông tin lớp học
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setEditClassOpen(false)}
+              >
+                Đóng
+              </button>
+            </div>
+            <form
+              onSubmit={handleSaveClassEdit}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <label className="field">
+                <span className="field__label">Tên lớp học *</span>
+                <input
+                  className="field__input"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
+              </label>
+              <div className="row-2">
+                <label className="field">
+                  <span className="field__label">Đợt (Batch)</span>
+                  <input
+                    className="field__input"
+                    value={editBatch}
+                    onChange={(e) => setEditBatch(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label">Trạng thái</span>
+                  <select
+                    className="field__input"
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value)}
+                  >
+                    <option value="Active">Đang mở</option>
+                    <option value="Completed">Đã kết thúc</option>
+                    <option value="Cancelled">Đã hủy</option>
+                  </select>
+                </label>
+              </div>
+              {!detail.isTrial && (
+                <label className="field">
+                  <span className="field__label">Học phí niêm yết (VNĐ)</span>
+                  <input
+                    className="field__input"
+                    type="number"
+                    min={0}
+                    step={10000}
+                    value={editTuition}
+                    onChange={(e) => setEditTuition(e.target.value)}
+                  />
+                </label>
+              )}
+              <label className="field">
+                <span className="field__label">Mô tả lịch học</span>
+                <input
+                  className="field__input"
+                  value={editSchedule}
+                  onChange={(e) => setEditSchedule(e.target.value)}
+                />
+              </label>
+              <div className="row-2">
+                <label className="field">
+                  <span className="field__label">Ngày bắt đầu</span>
+                  <input
+                    className="field__input"
+                    type="date"
+                    value={editStartDate}
+                    onChange={(e) => setEditStartDate(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label">Ngày kết thúc</span>
+                  <input
+                    className="field__input"
+                    type="date"
+                    value={editEndDate}
+                    onChange={(e) => setEditEndDate(e.target.value)}
+                  />
+                </label>
+              </div>
+              <button type="submit" className="btn btn--primary btn--full" disabled={busy}>
+                {busy ? 'Đang lưu...' : 'Lưu thông tin lớp'}
+              </button>
+
+              {!confirmDeleteClass ? (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--full"
+                  style={{ color: 'var(--moly-danger)' }}
+                  onClick={() => setConfirmDeleteClass(true)}
+                >
+                  Xóa lớp học này
+                </button>
+              ) : (
+                <div className="alert alert--danger" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <span>
+                    Xác nhận xóa lớp <strong>{detail.code} · {detail.name}</strong>? (Nếu lớp đang có học viên hoặc giao dịch, backend sẽ chặn để bảo vệ dữ liệu.)
+                  </span>
+                  <div className="row-2">
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => setConfirmDeleteClass(false)}
+                    >
+                      Thôi
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--danger btn--sm"
+                      disabled={busy}
+                      onClick={handleDeleteClass}
+                    >
+                      {busy ? 'Đang xóa...' : 'Xác nhận xóa'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </form>
           </div>
         </div>
       )}

@@ -4,6 +4,7 @@ dist-server
 coverage
 .git
 .gitignore
+.railway
 .env
 .env.*
 docs

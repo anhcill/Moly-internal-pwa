@@ -625,4 +625,407 @@ describe('Fastify BFF security, auth session, and CSCA proxy', () => {
     expect(payRes.statusCode).toBe(200);
     expect(payRes.json().data.unpaidEarned).toBe(0);
   });
+
+  it('proxies HR employees and CSCA class staff assignment routes with UUID validation', async () => {
+    const classId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const staffId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const empId = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/v1/auth/login')) {
+        return makeJsonResponse({
+          success: true,
+          data: {
+            accessToken: 'jwt-hr',
+            refreshToken: 'rt-hr',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            user: { id: 'u-hr', username: 'hr', fullName: 'HR Manager' },
+          },
+        });
+      }
+      if (url.includes('/api/v1/employees?status=WORKING')) {
+        return makeJsonResponse({ success: true, data: { items: [{ id: empId, fullName: 'Cô Lan' }], totalCount: 1 } });
+      }
+      if (url.endsWith(`/api/v1/csca/classes/${classId}/staff`) && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        expect(body.employeeId).toBe(empId);
+        return makeJsonResponse({
+          success: true,
+          data: { id: staffId, classId, employeeId: empId, employeeName: 'Cô Lan', roleInClass: 'Teacher', compensationRate: 300_000 },
+        });
+      }
+      if (url.endsWith(`/api/v1/csca/classes/${classId}/staff/${staffId}`) && init?.method === 'DELETE') {
+        return makeJsonResponse({ success: true, data: true });
+      }
+      return makeJsonResponse({ success: false }, 404);
+    });
+
+    const config = loadConfig({
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      API_INTERNAL_URL: 'http://internal-api.local',
+      ALLOWED_ORIGINS: 'http://localhost:5173',
+    });
+    const app = await buildServer({ config, fetchImpl: fetchMock });
+    apps.push(app);
+
+    const origin = 'http://localhost:5173';
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/login',
+      headers: { origin },
+      payload: { username: 'hr', password: 'secret' },
+    });
+    const cookie = String(loginRes.headers['set-cookie']).split(';')[0]!;
+
+    const badStaff = await app.inject({
+      method: 'DELETE',
+      url: `/bff/csca/classes/${classId}/staff/not-a-uuid`,
+      headers: { origin, cookie },
+    });
+    expect(badStaff.statusCode).toBe(400);
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/bff/employees?status=WORKING&pageSize=200',
+      headers: { cookie },
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().data.items[0].fullName).toBe('Cô Lan');
+
+    const assignRes = await app.inject({
+      method: 'POST',
+      url: `/bff/csca/classes/${classId}/staff`,
+      headers: { origin, cookie },
+      payload: { employeeId: empId, roleInClass: 'Teacher', compensationRate: 300_000 },
+    });
+    expect(assignRes.statusCode).toBe(200);
+    expect(assignRes.json().data.id).toBe(staffId);
+
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: `/bff/csca/classes/${classId}/staff/${staffId}`,
+      headers: { origin, cookie },
+    });
+    expect(delRes.statusCode).toBe(200);
+    expect(delRes.json().data).toBe(true);
+  });
+
+  it('proxies HR payroll periods, approve, personal payslips, and attendance summary with UUID validation', async () => {
+    const periodId = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/v1/auth/login')) {
+        return makeJsonResponse({
+          success: true,
+          data: {
+            accessToken: 'jwt-pay',
+            refreshToken: 'rt-pay',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            user: { id: 'u-pay', username: 'payroll', fullName: 'Payroll Admin' },
+          },
+        });
+      }
+      if (url.includes('/api/v1/payroll/periods?pageIndex=1')) {
+        return makeJsonResponse({ success: true, data: { items: [{ id: periodId, name: 'T12/2026' }], totalCount: 1 } });
+      }
+      if (url.endsWith(`/api/v1/payroll/periods/${periodId}/approve`) && init?.method === 'POST') {
+        return makeJsonResponse({ success: true, data: { id: periodId, status: 3 } });
+      }
+      if (url.includes('/api/v1/payroll/my-payslips')) {
+        return makeJsonResponse({ success: true, data: { items: [{ id: 'ps-1', netSalary: 9_000_000 }], totalCount: 1 } });
+      }
+      if (url.includes('/api/v1/attendance/summary')) {
+        return makeJsonResponse({ success: true, data: { presentCount: 18, lateCount: 1, absentCount: 0, leaveCount: 1, totalWorkHours: 144 } });
+      }
+      return makeJsonResponse({ success: false }, 404);
+    });
+
+    const config = loadConfig({
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      API_INTERNAL_URL: 'http://internal-api.local',
+      ALLOWED_ORIGINS: 'http://localhost:5173',
+    });
+    const app = await buildServer({ config, fetchImpl: fetchMock });
+    apps.push(app);
+
+    const origin = 'http://localhost:5173';
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/login',
+      headers: { origin },
+      payload: { username: 'payroll', password: 'secret' },
+    });
+    const cookie = String(loginRes.headers['set-cookie']).split(';')[0]!;
+
+    const badPeriod = await app.inject({
+      method: 'POST',
+      url: '/bff/payroll/periods/not-a-uuid/approve',
+      headers: { origin, cookie },
+      payload: { comments: 'ok' },
+    });
+    expect(badPeriod.statusCode).toBe(400);
+
+    const periodsRes = await app.inject({
+      method: 'GET',
+      url: '/bff/payroll/periods?pageIndex=1&pageSize=50',
+      headers: { cookie },
+    });
+    expect(periodsRes.statusCode).toBe(200);
+    expect(periodsRes.json().data.items[0].id).toBe(periodId);
+
+    const approveRes = await app.inject({
+      method: 'POST',
+      url: `/bff/payroll/periods/${periodId}/approve`,
+      headers: { origin, cookie },
+      payload: { comments: 'Đã đối chiếu' },
+    });
+    expect(approveRes.statusCode).toBe(200);
+    expect(approveRes.json().data.status).toBe(3);
+
+    const myRes = await app.inject({
+      method: 'GET',
+      url: '/bff/payroll/my-payslips?pageIndex=1&pageSize=20',
+      headers: { cookie },
+    });
+    expect(myRes.statusCode).toBe(200);
+    expect(myRes.json().data.items[0].netSalary).toBe(9_000_000);
+
+    const attRes = await app.inject({
+      method: 'GET',
+      url: '/bff/attendance/summary?fromDate=2026-12-01&toDate=2026-12-31',
+      headers: { cookie },
+    });
+    expect(attRes.statusCode).toBe(200);
+    expect(attRes.json().data.presentCount).toBe(18);
+  });
+
+  it('enforces segment allowlist and UUID validation on internal data, LMS sync, and change-password routes', async () => {
+    const outboxId = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/v1/auth/login')) {
+        return makeJsonResponse({
+          success: true,
+          data: {
+            accessToken: 'jwt-ops',
+            refreshToken: 'rt-ops',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            user: { id: 'u-ops', username: 'ops', fullName: 'Ops Admin' },
+          },
+        });
+      }
+      if (url.includes('/api/v1/noi-bo/cong-nghe-giao-duc/khach-hang')) {
+        return makeJsonResponse({ success: true, data: { items: [{ id: 'ic-1', code: 'KH-01', name: 'Trường A' }], totalCount: 1 } });
+      }
+      if (url.endsWith(`/api/v1/lms-integration/outbox/${outboxId}/retry`) && init?.method === 'POST') {
+        return makeJsonResponse({ success: true, data: { id: outboxId, status: 'Pending' } });
+      }
+      if (url.endsWith('/api/v1/auth/change-password') && init?.method === 'POST') {
+        return makeJsonResponse({ success: true, data: 'ok', message: 'Đổi mật khẩu thành công.' });
+      }
+      return makeJsonResponse({ success: false }, 404);
+    });
+
+    const config = loadConfig({
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      API_INTERNAL_URL: 'http://internal-api.local',
+      ALLOWED_ORIGINS: 'http://localhost:5173',
+    });
+    const app = await buildServer({ config, fetchImpl: fetchMock });
+    apps.push(app);
+
+    const origin = 'http://localhost:5173';
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/login',
+      headers: { origin },
+      payload: { username: 'ops', password: 'secret' },
+    });
+    const cookie = String(loginRes.headers['set-cookie']).split(';')[0]!;
+
+    // Invalid segment rejected at BFF boundary
+    const badSeg = await app.inject({
+      method: 'GET',
+      url: '/bff/noi-bo/invalid-segment/khach-hang',
+      headers: { cookie },
+    });
+    expect(badSeg.statusCode).toBe(400);
+
+    // Valid segment allowed
+    const okSeg = await app.inject({
+      method: 'GET',
+      url: '/bff/noi-bo/cong-nghe-giao-duc/khach-hang?pageSize=20',
+      headers: { cookie },
+    });
+    expect(okSeg.statusCode).toBe(200);
+    expect(okSeg.json().data.items[0].code).toBe('KH-01');
+
+    // Invalid outbox UUID rejected
+    const badOutbox = await app.inject({
+      method: 'POST',
+      url: '/bff/lms/outbox/not-a-uuid/retry',
+      headers: { origin, cookie },
+    });
+    expect(badOutbox.statusCode).toBe(400);
+
+    // Valid outbox retry forwarded
+    const okOutbox = await app.inject({
+      method: 'POST',
+      url: `/bff/lms/outbox/${outboxId}/retry`,
+      headers: { origin, cookie },
+    });
+    expect(okOutbox.statusCode).toBe(200);
+    expect(okOutbox.json().data.status).toBe('Pending');
+
+    // Change password forwarded
+    const pwRes = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/change-password',
+      headers: { origin, cookie },
+      payload: { currentPassword: 'old', newPassword: 'new-password-123' },
+    });
+    expect(pwRes.statusCode).toBe(200);
+  });
+
+  it('forwards raw multipart proof upload, teacher payroll edit, class update, and public forgot-password safely', async () => {
+    const paymentId = '11111111-2222-3333-4444-555555555555';
+    const employeeId = '66666666-7777-8888-9999-aaaaaaaaaaaa';
+    const classId = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+    let receivedMultipartBody: Uint8Array | null = null;
+    let receivedMultipartContentType = '';
+
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/v1/auth/login')) {
+        return makeJsonResponse({
+          success: true,
+          data: {
+            accessToken: 'jwt-v273',
+            refreshToken: 'rt-v273',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            user: { id: 'u-v273', username: 'admin', fullName: 'Admin' },
+          },
+        });
+      }
+      if (url.endsWith('/api/v1/auth/forgot-password') && init?.method === 'POST') {
+        return makeJsonResponse({ success: true, data: 'ok', message: 'Đã gửi yêu cầu cấp lại.' });
+      }
+      if (url.endsWith(`/api/v1/finance/workspace/teacher-payments/${paymentId}/proof`)) {
+        const headers = init?.headers as Record<string, string>;
+        receivedMultipartContentType = headers['Content-Type'] || '';
+        receivedMultipartBody = init?.body instanceof Uint8Array ? init.body : null;
+        return makeJsonResponse({
+          success: true,
+          data: {
+            paymentId,
+            documentId: 'doc-1',
+            fileName: 'bill.png',
+            contentType: 'image/png',
+            fileSizeBytes: 12,
+            proofUrl: 'https://res.cloudinary.com/demo/bill.png',
+            lmsSyncStatus: 'Synced',
+          },
+        });
+      }
+      if (url.endsWith(`/api/v1/finance/workspace/teacher-payments/${paymentId}/retry-lms-sync`)) {
+        return makeJsonResponse({ success: true, data: { id: paymentId, lmsSyncStatus: 'Synced' } });
+      }
+      if (url.endsWith(`/api/v1/finance/workspace/teacher-payroll/${employeeId}`) && init?.method === 'PUT') {
+        return makeJsonResponse({
+          success: true,
+          data: { teacher: { employeeId, teacherName: 'Cô Lan' }, syncedToLms: true },
+        });
+      }
+      if (url.endsWith(`/api/v1/csca/classes/${classId}`) && init?.method === 'PUT') {
+        return makeJsonResponse({ success: true, data: { id: classId, name: 'Toán CSCA Updated' } });
+      }
+      return makeJsonResponse({ success: false }, 404);
+    });
+
+    const config = loadConfig({
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      API_INTERNAL_URL: 'http://internal-api.local',
+      ALLOWED_ORIGINS: 'http://localhost:5173',
+    });
+    const app = await buildServer({ config, fetchImpl: fetchMock });
+    apps.push(app);
+
+    const origin = 'http://localhost:5173';
+
+    // Public forgot-password rejects bad CSRF Origin, allows valid Origin without cookie
+    const badForgot = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/forgot-password',
+      headers: { origin: 'https://evil.example' },
+      payload: { usernameOrEmail: 'user1' },
+    });
+    expect(badForgot.statusCode).toBe(403);
+
+    const okForgot = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/forgot-password',
+      headers: { origin },
+      payload: { usernameOrEmail: 'user1' },
+    });
+    expect(okForgot.statusCode).toBe(200);
+
+    // Login for authenticated endpoints
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/login',
+      headers: { origin },
+      payload: { username: 'admin', password: 'secret' },
+    });
+    const cookie = String(loginRes.headers['set-cookie']).split(';')[0]!;
+
+    // Raw multipart binary upload forwarding
+    const boundary = '----MolyTestBoundary';
+    const multipartPayload = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="bill.png"\r\nContent-Type: image/png\r\n\r\nFAKEPNGBYTES\r\n--${boundary}--\r\n`,
+      'utf8',
+    );
+    const proofRes = await app.inject({
+      method: 'POST',
+      url: `/bff/finance/workspace/teacher-payments/${paymentId}/proof`,
+      headers: {
+        origin,
+        cookie,
+        'content-type': `multipart/form-data; boundary=${boundary}`,
+      },
+      payload: multipartPayload,
+    });
+    expect(proofRes.statusCode).toBe(200);
+    expect(proofRes.json().data.proofUrl).toContain('cloudinary.com');
+    expect(receivedMultipartContentType).toContain(boundary);
+    expect(Buffer.from(receivedMultipartBody!).toString('utf8')).toContain('FAKEPNGBYTES');
+
+    // Retry LMS sync + Full teacher payroll edit + Class update
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: `/bff/finance/workspace/teacher-payments/${paymentId}/retry-lms-sync`,
+      headers: { origin, cookie },
+    });
+    expect(retryRes.statusCode).toBe(200);
+
+    const payrollRes = await app.inject({
+      method: 'PUT',
+      url: `/bff/finance/workspace/teacher-payroll/${employeeId}`,
+      headers: { origin, cookie },
+      payload: { teacherHourlyRate: 320_000, salaryVisibleToTeacher: false },
+    });
+    expect(payrollRes.statusCode).toBe(200);
+    expect(payrollRes.json().data.syncedToLms).toBe(true);
+
+    const classRes = await app.inject({
+      method: 'PUT',
+      url: `/bff/csca/classes/${classId}`,
+      headers: { origin, cookie },
+      payload: { name: 'Toán CSCA Updated', batch: 'Đợt 2', schedule: 'T3-T5', tuitionFee: 3_000_000, status: 'Active' },
+    });
+    expect(classRes.statusCode).toBe(200);
+    expect(classRes.json().data.name).toBe('Toán CSCA Updated');
+  });
 });

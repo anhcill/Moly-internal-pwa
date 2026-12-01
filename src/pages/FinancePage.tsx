@@ -6,6 +6,7 @@ import {
   type FinanceActionMode,
 } from '../components/FinanceActionSheet';
 import { useOnlineStatus } from '../components/OfflineBanner';
+import { TeacherPayrollEditSheet } from '../components/TeacherPayrollEditSheet';
 import { useAuth } from '../context/AuthContext';
 import { bffApi } from '../lib/apiClient';
 import { formatVnd } from '../lib/tuition';
@@ -80,6 +81,9 @@ export default function FinancePage() {
     teacher?: TeacherCostWorkspaceDto | null;
     advance?: TeacherAdvanceDto | null;
   } | null>(null);
+  const [teacherSubTab, setTeacherSubTab] = useState<'costs' | 'history'>('costs');
+  const [editingPayrollTeacher, setEditingPayrollTeacher] =
+    useState<TeacherCostWorkspaceDto | null>(null);
 
   const range = useMemo(() => getPeriodRange(period), [period]);
 
@@ -186,6 +190,49 @@ export default function FinancePage() {
       setBanner({
         type: 'danger',
         text: err instanceof Error ? err.message : 'Không thể hủy khoản dự kiến.',
+      });
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleUploadProof = async (paymentId: string, file: File | null) => {
+    if (!file || !online || actionBusyId) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setBanner({ type: 'danger', text: 'Ảnh/PDF chứng từ vượt quá giới hạn 15 MB.' });
+      return;
+    }
+    setBanner(null);
+    setActionBusyId(paymentId);
+    try {
+      const res = await bffApi.uploadTeacherPaymentProof(paymentId, file);
+      await invalidateFinance();
+      setBanner({
+        type: 'success',
+        text: `Đã tải chứng từ "${res.fileName}" lên Cloudinary (${res.lmsSyncStatus}).`,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Tải chứng từ chuyển khoản thất bại.',
+      });
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleRetryPayoutLms = async (paymentId: string) => {
+    if (!online || actionBusyId) return;
+    setBanner(null);
+    setActionBusyId(paymentId);
+    try {
+      await bffApi.retryTeacherPaymentLmsSync(paymentId);
+      await invalidateFinance();
+      setBanner({ type: 'success', text: 'Đã đồng bộ lại phiếu trả công sang CSCA Course LMS.' });
+    } catch (err) {
+      setBanner({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Không thể đồng bộ lại phiếu trả công.',
       });
     } finally {
       setActionBusyId(null);
@@ -645,107 +692,283 @@ export default function FinancePage() {
           </>
         )}
 
-        {/* TAB 3: CSCA TEACHER COSTS, ADVANCES & PAYMENTS */}
+        {/* TAB 3: CSCA TEACHER COSTS, PAYOUT HISTORY & PROOF UPLOAD */}
         {tab === 'teachers' && (
           <>
             <div className="alert alert--info">
-              Công giáo viên CSCA tách riêng khỏi kỳ lương HR để đối soát theo buổi dạy và tránh trả
-              hai lần.
+              Công giáo viên CSCA tách riêng khỏi kỳ lương HR để đối soát theo buổi dạy, upload bill
+              Cloudinary và đồng bộ trực tiếp sang CSCA Course LMS.
             </div>
 
-            {teachersQuery.isLoading && (
-              <div className="card empty-state">Đang tải công giáo viên CSCA...</div>
-            )}
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={`chip ${teacherSubTab === 'costs' ? 'chip--active' : ''}`}
+                onClick={() => setTeacherSubTab('costs')}
+              >
+                Công giáo viên ({teachersQuery.data?.length ?? 0})
+              </button>
+              <button
+                type="button"
+                className={`chip ${teacherSubTab === 'history' ? 'chip--active' : ''}`}
+                onClick={() => setTeacherSubTab('history')}
+              >
+                Lịch sử trả &amp; bill ({workspaceQuery.data?.teacherPaymentHistories?.length ?? 0})
+              </button>
+            </div>
 
-            {teachersQuery.data && teachersQuery.data.length === 0 && (
-              <div className="card empty-state">Chưa có dữ liệu công giáo viên CSCA.</div>
-            )}
+            {teacherSubTab === 'costs' && (
+              <>
+                {teachersQuery.isLoading && (
+                  <div className="card empty-state">Đang tải công giáo viên CSCA...</div>
+                )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {(teachersQuery.data ?? []).map((t) => {
-                const openAdvance = (t.advances ?? []).find((a) => a.remainingAmount > 0) ?? null;
-                return (
-                  <div key={t.employeeId} className="card" style={{ gap: 10 }}>
-                    <div className="student-card__top">
-                      <span className="student-card__name">{t.teacherName}</span>
-                      <span
-                        className={`pill ${
-                          t.unpaidEarned > 0 ? 'pill--warning' : 'pill--success'
-                        }`}
-                      >
-                        {t.unpaidEarned > 0 ? 'Còn chưa trả' : 'Đã thanh toán'}
-                      </span>
-                    </div>
+                {teachersQuery.data && teachersQuery.data.length === 0 && (
+                  <div className="card empty-state">Chưa có dữ liệu công giáo viên CSCA.</div>
+                )}
 
-                    <div className="kv-card">
-                      <div className="kv-row">
-                        <span className="kv-row__label">Đã dạy / Đã trả</span>
-                        <span className="kv-row__value">
-                          {formatVnd(t.earnedAmount)} / {formatVnd(t.settledAmount)}
-                        </span>
-                      </div>
-                      <div className="kv-row">
-                        <span className="kv-row__label">Còn chưa trả</span>
-                        <span
-                          className="kv-row__value"
-                          style={{
-                            color:
-                              t.unpaidEarned > 0 ? 'var(--moly-warning)' : 'var(--moly-success)',
-                          }}
-                        >
-                          {formatVnd(t.unpaidEarned)}
-                        </span>
-                      </div>
-                      {t.remainingAdvance > 0 && (
-                        <div className="kv-row">
-                          <span className="kv-row__label">Đang tạm ứng</span>
-                          <span className="kv-row__value" style={{ color: 'var(--moly-brand)' }}>
-                            {formatVnd(t.remainingAdvance)}
-                          </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {(teachersQuery.data ?? []).map((t) => {
+                    const openAdvance =
+                      (t.advances ?? []).find((a) => a.remainingAmount > 0) ?? null;
+                    return (
+                      <div key={t.employeeId} className="card" style={{ gap: 10 }}>
+                        <div className="student-card__top">
+                          <div>
+                            <span className="student-card__name">{t.teacherName}</span>
+                            {t.hourlyRate && t.hourlyRate > 0 ? (
+                              <div className="student-card__meta">
+                                {formatVnd(t.hourlyRate)}/h
+                                {t.completedSessionCount != null
+                                  ? ` · ${t.completedSessionCount} buổi (${t.completedHours ?? 0}h)`
+                                  : ''}
+                              </div>
+                            ) : null}
+                          </div>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {t.salaryVisibleToTeacher === false && (
+                              <span className="pill pill--muted">Ẩn LMS</span>
+                            )}
+                            <span
+                              className={`pill ${
+                                t.unpaidEarned > 0 ? 'pill--warning' : 'pill--success'
+                              }`}
+                            >
+                              {t.unpaidEarned > 0 ? 'Còn chưa trả' : 'Đã thanh toán'}
+                            </span>
+                          </div>
                         </div>
-                      )}
-                    </div>
 
-                    {canManageTx && (
-                      <div className="chip-row">
-                        <button
-                          type="button"
-                          className="btn btn--primary btn--sm"
-                          disabled={!online || t.unpaidEarned <= 0}
-                          onClick={() => setSheetState({ mode: 'payTeacher', teacher: t })}
-                        >
-                          Trả công
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--neutral btn--sm"
-                          disabled={!online}
-                          onClick={() => setSheetState({ mode: 'advanceTeacher', teacher: t })}
-                        >
-                          Tạm ứng
-                        </button>
-                        {openAdvance && (
-                          <button
-                            type="button"
-                            className="btn btn--neutral btn--sm"
-                            disabled={!online}
-                            onClick={() =>
-                              setSheetState({
-                                mode: 'returnAdvance',
-                                teacher: t,
-                                advance: openAdvance,
-                              })
-                            }
-                          >
-                            Hoàn ứng
-                          </button>
+                        <div className="kv-card">
+                          <div className="kv-row">
+                            <span className="kv-row__label">Đã dạy / Đã trả</span>
+                            <span className="kv-row__value">
+                              {formatVnd(t.earnedAmount)} / {formatVnd(t.settledAmount)}
+                            </span>
+                          </div>
+                          <div className="kv-row">
+                            <span className="kv-row__label">Còn chưa trả</span>
+                            <span
+                              className="kv-row__value"
+                              style={{
+                                color:
+                                  t.unpaidEarned > 0
+                                    ? 'var(--moly-warning)'
+                                    : 'var(--moly-success)',
+                              }}
+                            >
+                              {formatVnd(t.unpaidEarned)}
+                            </span>
+                          </div>
+                          {((t.bonusAmount ?? 0) > 0 || (t.deductionAmount ?? 0) > 0) && (
+                            <div className="kv-row">
+                              <span className="kv-row__label">Thưởng / Khấu trừ</span>
+                              <span className="kv-row__value">
+                                +{formatVnd(t.bonusAmount ?? 0)} / -{formatVnd(t.deductionAmount ?? 0)}
+                              </span>
+                            </div>
+                          )}
+                          {t.remainingAdvance > 0 && (
+                            <div className="kv-row">
+                              <span className="kv-row__label">Đang tạm ứng</span>
+                              <span className="kv-row__value" style={{ color: 'var(--moly-brand)' }}>
+                                {formatVnd(t.remainingAdvance)}
+                              </span>
+                            </div>
+                          )}
+                          {t.bankAccountNumber && (
+                            <div className="kv-row">
+                              <span className="kv-row__label">Tài khoản nhận</span>
+                              <span className="kv-row__value" style={{ fontSize: 12 }}>
+                                {t.bankName} · {t.bankAccountNumber}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {canManageTx && (
+                          <div className="chip-row">
+                            <button
+                              type="button"
+                              className="btn btn--primary btn--sm"
+                              disabled={!online || t.unpaidEarned <= 0}
+                              onClick={() => setSheetState({ mode: 'payTeacher', teacher: t })}
+                            >
+                              Trả công
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--sm"
+                              disabled={!online}
+                              onClick={() => setEditingPayrollTeacher(t)}
+                            >
+                              Chỉnh lương
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--neutral btn--sm"
+                              disabled={!online}
+                              onClick={() => setSheetState({ mode: 'advanceTeacher', teacher: t })}
+                            >
+                              Tạm ứng
+                            </button>
+                            {openAdvance && (
+                              <button
+                                type="button"
+                                className="btn btn--neutral btn--sm"
+                                disabled={!online}
+                                onClick={() =>
+                                  setSheetState({
+                                    mode: 'returnAdvance',
+                                    teacher: t,
+                                    advance: openAdvance,
+                                  })
+                                }
+                              >
+                                Hoàn ứng
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {teacherSubTab === 'history' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {workspaceQuery.isLoading ? (
+                  <div className="card empty-state">Đang tải lịch sử trả công...</div>
+                ) : (workspaceQuery.data?.teacherPaymentHistories ?? []).length === 0 ? (
+                  <div className="card empty-state">Chưa có phiếu trả công giáo viên nào.</div>
+                ) : (
+                  (workspaceQuery.data?.teacherPaymentHistories ?? []).map((p) => (
+                    <div key={p.id} className="card" style={{ gap: 8 }}>
+                      <div className="student-card__top">
+                        <div>
+                          <span className="student-card__name">
+                            {p.teacherName} · {p.receiptCode}
+                          </span>
+                          <div className="student-card__meta">
+                            {formatDateVi(p.paidAt)}
+                            {p.periodLabel ? ` · ${p.periodLabel}` : ''}
+                            {p.transferReference ? ` · Ref ${p.transferReference}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={`pill ${
+                            p.lmsSyncStatus === 'Synced'
+                              ? 'pill--success'
+                              : p.lmsSyncStatus === 'Failed'
+                                ? 'pill--danger'
+                                : 'pill--muted'
+                          }`}
+                        >
+                          LMS: {p.lmsSyncStatus}
+                        </span>
+                      </div>
+
+                      <div className="kv-card">
+                        <div className="kv-row">
+                          <span className="kv-row__label">Chi tiền mặt/CK</span>
+                          <span className="kv-row__value" style={{ color: 'var(--moly-brand)' }}>
+                            {formatVnd(p.cashAmount)}
+                          </span>
+                        </div>
+                        {p.advanceAppliedAmount > 0 && (
+                          <div className="kv-row">
+                            <span className="kv-row__label">Cấn trừ tạm ứng</span>
+                            <span className="kv-row__value">{formatVnd(p.advanceAppliedAmount)}</span>
+                          </div>
+                        )}
+                        <div className="kv-row">
+                          <span className="kv-row__label">Còn nợ sau phiếu</span>
+                          <span className="kv-row__value">{formatVnd(p.remainingAfterThis)}</span>
+                        </div>
+                      </div>
+
+                      {p.lmsSyncError && (
+                        <div style={{ fontSize: 12, color: 'var(--moly-danger)' }}>
+                          Lỗi LMS: {p.lmsSyncError}
+                        </div>
+                      )}
+
+                      <div className="chip-row" style={{ alignItems: 'center' }}>
+                        {p.proofUrl && /^https?:\/\//i.test(p.proofUrl) && (
+                          <a
+                            href={p.proofUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn--secondary btn--sm"
+                            style={{ textDecoration: 'none' }}
+                          >
+                            Xem bill ↗
+                          </a>
+                        )}
+                        {canManageTx && (
+                          <label
+                            className="btn btn--neutral btn--sm"
+                            style={{ cursor: actionBusyId === p.id ? 'wait' : 'pointer' }}
+                          >
+                            <span>
+                              {actionBusyId === p.id
+                                ? 'Đang tải...'
+                                : p.proofUrl
+                                  ? 'Đổi ảnh/PDF bill'
+                                  : 'Tải ảnh/PDF bill'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*,application/pdf"
+                              disabled={!online || actionBusyId === p.id}
+                              style={{ display: 'none' }}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] ?? null;
+                                e.target.value = '';
+                                handleUploadProof(p.id, file);
+                              }}
+                            />
+                          </label>
+                        )}
+                        {canManageTx &&
+                          (p.lmsSyncStatus === 'Failed' || p.lmsSyncStatus === 'Pending') && (
+                            <button
+                              type="button"
+                              className="btn btn--primary btn--sm"
+                              disabled={!online || actionBusyId === p.id}
+                              onClick={() => handleRetryPayoutLms(p.id)}
+                            >
+                              Retry LMS
+                            </button>
+                          )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </>
         )}
 
@@ -806,6 +1029,23 @@ export default function FinancePage() {
           onClose={() => setSheetState(null)}
           onSuccess={async (msg) => {
             setSheetState(null);
+            setBanner({ type: 'success', text: msg });
+            await invalidateFinance();
+          }}
+        />
+      )}
+
+      {editingPayrollTeacher && (
+        <TeacherPayrollEditSheet
+          key={editingPayrollTeacher.employeeId}
+          teacher={editingPayrollTeacher}
+          sessions={(workspaceQuery.data?.teacherSessionDetails ?? []).filter(
+            (s) => s.employeeId === editingPayrollTeacher.employeeId,
+          )}
+          online={online}
+          onClose={() => setEditingPayrollTeacher(null)}
+          onSaved={async (msg) => {
+            setEditingPayrollTeacher(null);
             setBanner({ type: 'success', text: msg });
             await invalidateFinance();
           }}

@@ -13,8 +13,13 @@ import { SessionAttendancePage } from './pages/SessionAttendancePage';
 import { StudentDetailPage } from './pages/StudentDetailPage';
 import { StudentsPage } from './pages/StudentsPage';
 
-// Lazy-load heavier finance reporting bundle per TECH_STACK.md
+// Lazy-load heavier reporting & HR directory bundles per TECH_STACK.md
 const FinancePage = lazy(() => import('./pages/FinancePage'));
+const StaffPage = lazy(() => import('./pages/StaffPage'));
+const PayrollPage = lazy(() => import('./pages/PayrollPage'));
+const PayrollPeriodDetailPage = lazy(() => import('./pages/PayrollPeriodDetailPage'));
+const OperationsPage = lazy(() => import('./pages/OperationsPage'));
+const SystemSyncPage = lazy(() => import('./pages/SystemSyncPage'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -125,6 +130,76 @@ function AppRoutes() {
                 }
               >
                 <FinancePage />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/staff"
+          element={
+            <ProtectedRoute>
+              <Suspense
+                fallback={
+                  <main className="page-content empty-state">Đang tải danh bạ nhân sự...</main>
+                }
+              >
+                <StaffPage />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/payroll"
+          element={
+            <ProtectedRoute>
+              <Suspense
+                fallback={
+                  <main className="page-content empty-state">Đang tải bảng lương & chấm công...</main>
+                }
+              >
+                <PayrollPage />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/payroll/:id"
+          element={
+            <ProtectedRoute>
+              <Suspense
+                fallback={
+                  <main className="page-content empty-state">Đang tải chi tiết kỳ lương...</main>
+                }
+              >
+                <PayrollPeriodDetailPage />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/operations"
+          element={
+            <ProtectedRoute>
+              <Suspense
+                fallback={
+                  <main className="page-content empty-state">Đang tải vận hành học vụ & nội bộ...</main>
+                }
+              >
+                <OperationsPage />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/system-sync"
+          element={
+            <ProtectedRoute>
+              <Suspense
+                fallback={
+                  <main className="page-content empty-state">Đang tải trung tâm đồng bộ LMS...</main>
+                }
+              >
+                <SystemSyncPage />
               </Suspense>
             </ProtectedRoute>
           }

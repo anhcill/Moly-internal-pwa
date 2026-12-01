@@ -52,6 +52,25 @@ export const PERMISSIONS = {
   FinanceTransactionsView: 'Permissions.FinanceTransactions.View',
   FinanceTransactionsManage: 'Permissions.FinanceTransactions.Manage',
   FinanceReportsView: 'Permissions.FinanceReports.View',
+  EmployeesView: 'Permissions.Employees.View',
+  EmployeesManage: 'Permissions.Employees.Manage',
+  PayrollViewAll: 'Permissions.Payroll.ViewAll',
+  PayrollCalculate: 'Permissions.Payroll.Calculate',
+  PayrollApprove: 'Permissions.Payroll.Approve',
+  PayrollPublish: 'Permissions.Payroll.Publish',
+  PayrollViewPersonal: 'Permissions.Payroll.ViewPersonal',
+  InterviewCustomersView: 'Permissions.InterviewCustomers.View',
+  InterviewCustomersManage: 'Permissions.InterviewCustomers.Manage',
+  QuestionsView: 'Permissions.Questions.View',
+  QuestionsManage: 'Permissions.Questions.Manage',
+  QuestionsPublish: 'Permissions.Questions.Publish',
+  InternalCustomersView: 'Permissions.InternalCustomers.View',
+  InternalCustomersManage: 'Permissions.InternalCustomers.Manage',
+  InternalResourcesView: 'Permissions.InternalResources.View',
+  InternalResourcesManage: 'Permissions.InternalResources.Manage',
+  SystemSyncView: 'Permissions.SystemSync.View',
+  SystemSyncTrigger: 'Permissions.SystemSync.Trigger',
+  DeadLettersManage: 'Permissions.DeadLetters.Manage',
 } as const;
 
 /**
@@ -482,6 +501,104 @@ export interface TeacherAdvanceDto {
   description: string;
 }
 
+export interface TeacherPaymentHistoryDto {
+  id: string;
+  amount: number;
+  advanceAppliedAmount: number;
+  paidAt: string;
+  description: string;
+  receiptCode?: string | null;
+  periodLabel?: string | null;
+  paymentMethod?: string;
+  transferReference?: string | null;
+  remainingAfterThis?: number;
+  settlementStatusAfter?: string;
+  proofDocumentId?: string | null;
+  proofUrl?: string | null;
+  proofFileName?: string | null;
+  lmsSyncStatus?: string;
+  lmsSyncError?: string | null;
+  lmsSyncedAt?: string | null;
+}
+
+export interface TeacherPayoutHistoryDto {
+  id: string;
+  receiptCode: string;
+  employeeId: string;
+  teacherName: string;
+  employeeCode?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
+  teacherLmsId?: number | null;
+  periodLabel: string;
+  grossEarnedAmount: number;
+  bonusAmount: number;
+  deductionAmount: number;
+  netPayableAmount: number;
+  settledBeforeThis: number;
+  cashAmount: number;
+  advanceAppliedAmount: number;
+  remainingAfterThis: number;
+  settlementStatusAfter: string;
+  paymentMethod: string;
+  transferReference?: string | null;
+  paidAt: string;
+  description: string;
+  proofDocumentId?: string | null;
+  proofUrl?: string | null;
+  proofFileName?: string | null;
+  lmsSyncStatus: string;
+  lmsSyncError?: string | null;
+  lmsSyncedAt?: string | null;
+  createdBy?: string | null;
+}
+
+export interface TeacherPaymentProofDto {
+  paymentId: string;
+  documentId: string;
+  fileName: string;
+  contentType: string;
+  fileSizeBytes: number;
+  proofUrl: string;
+  lmsSyncStatus: string;
+  lmsSyncError?: string | null;
+}
+
+export interface FinanceMolyTeacherSessionDto {
+  snapshotId: string;
+  employeeId?: string | null;
+  teacherLmsId: number;
+  teacherName: string;
+  teacherUsername?: string | null;
+  courseTitle?: string | null;
+  classSourceId: string;
+  classLmsId: number;
+  classTitle: string;
+  teachingRole: string;
+  sessionSourceId: string;
+  sessionLmsId: number;
+  sessionTitle?: string | null;
+  startTime: string;
+  endTime: string;
+  status: string;
+  isCompleted: boolean;
+  durationHours: number;
+  effectiveHourlyRate: number;
+  accruedAmount: number;
+  projectedAmount?: number | null;
+  bonusAmount: number;
+  deductionAmount: number;
+  paymentStatus: string;
+  paidAt?: string | null;
+  syncedAt: string;
+  isPayable?: boolean;
+  customAmount?: number | null;
+  sessionOverrideNote?: string | null;
+}
+
 export interface TeacherCostWorkspaceDto {
   employeeId: string;
   teacherName: string;
@@ -495,6 +612,51 @@ export interface TeacherCostWorkspaceDto {
   advances?: TeacherAdvanceDto[] | null;
   advancesApplied: number;
   paymentStatus: string;
+  grossEarnedAmount?: number;
+  bonusAmount?: number;
+  deductionAmount?: number;
+  hourlyRate?: number | null;
+  salaryVisibleToTeacher?: boolean | null;
+  settlementNotes?: string | null;
+  employeeCode?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
+  completedSessionCount?: number;
+  totalSessionCount?: number;
+  completedHours?: number;
+  latestPaymentId?: string | null;
+  proofUrl?: string | null;
+  proofFileName?: string | null;
+  payments?: TeacherPaymentHistoryDto[] | null;
+}
+
+export interface UpdateTeacherSessionSalaryRequest {
+  snapshotId?: string | null;
+  sessionLmsId: number;
+  durationHours?: number | null;
+  hourlyRateOverride?: number | null;
+  customAmount?: number | null;
+  isPayable?: boolean | null;
+  isCompletedOverride?: boolean | null;
+  note?: string | null;
+  reset?: boolean;
+}
+
+export interface UpdateTeacherPayrollFullRequest {
+  teacherHourlyRate?: number | null;
+  salaryVisibleToTeacher?: boolean | null;
+  bonusAmount?: number | null;
+  deductionAmount?: number | null;
+  paymentStatus?: string | null;
+  settlementNotes?: string | null;
+  sessionOverrides?: UpdateTeacherSessionSalaryRequest[] | null;
+}
+
+export interface TeacherPayrollFullEditResultDto {
+  teacher: TeacherCostWorkspaceDto;
+  syncedToLms: boolean;
+  lmsSyncWarning?: string | null;
 }
 
 export interface IssueTeacherAdvanceRequest {
@@ -521,6 +683,11 @@ export interface PayTeacherRequest {
   idempotencyKey: string;
   businessUnitId?: string | null;
   applyAdvanceAmount?: number;
+  paymentMethod?: string | null;
+  transferReference?: string | null;
+  periodLabel?: string | null;
+  bonusAmount?: number | null;
+  deductionAmount?: number | null;
 }
 
 export interface PlannedCashMovementDto {
@@ -574,4 +741,550 @@ export interface FinanceWorkspaceReportDto {
   asOf: string;
   currentCashIsReconciled: boolean;
   warnings: string[];
+  teacherSessionDetails?: FinanceMolyTeacherSessionDto[];
+  teacherPaymentHistories?: TeacherPayoutHistoryDto[];
+}
+
+// ── HR Employees, Departments & CSCA Class Staff ──
+// Backend .NET uses integer JSON enums (no JsonStringEnumConverter).
+export type EmploymentTypeValue = 0 | 1; // 0 = FULL_TIME, 1 = PART_TIME
+export type PartTimeCalculationMethodValue = 0 | 1 | 2; // 0 = HOURLY, 1 = SHIFT, 2 = OUTPUT
+
+export interface DepartmentDto {
+  id: string;
+  companyId: string;
+  name: string;
+  description?: string | null;
+  employeeCount?: number;
+}
+
+export interface CreateDepartmentRequest {
+  name: string;
+  description?: string | null;
+}
+
+export interface EmployeeDto {
+  id: string;
+  companyId: string;
+  businessUnitId?: string | null;
+  businessUnitName?: string | null;
+  departmentId?: string | null;
+  departmentName?: string | null;
+  userId?: string | null;
+  username?: string | null;
+  employeeCode: string;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  position?: string | null;
+  baseSalary: number;
+  joinedDate?: string | null;
+  status: string;
+  createdAt: string;
+  employmentType: EmploymentTypeValue;
+  employmentTypeNameVi: string;
+  partTimeCalculationMethod?: PartTimeCalculationMethodValue | null;
+  partTimeCalculationMethodNameVi?: string | null;
+  partTimeUnitRate?: number | null;
+  cvUrlOrPath?: string | null;
+  professionalSummary?: string | null;
+  skills?: string | null;
+  experience?: string | null;
+  statusChangedAt?: string | null;
+  statusReason?: string | null;
+}
+
+export interface EmployeeDetailDto extends EmployeeDto {
+  attendanceCount: number;
+  payslipCount: number;
+}
+
+export interface EmployeePaymentDetailsDto {
+  employeeId: string;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
+}
+
+export interface CreateEmployeeRequest {
+  employeeCode?: string | null;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  position?: string | null;
+  baseSalary: number;
+  departmentId?: string | null;
+  businessUnitId?: string | null;
+  joinedDate?: string | null;
+  status?: string;
+  employmentType: EmploymentTypeValue;
+  partTimeCalculationMethod?: PartTimeCalculationMethodValue | null;
+  partTimeUnitRate?: number | null;
+  cvUrlOrPath?: string | null;
+  professionalSummary?: string | null;
+  skills?: string | null;
+  experience?: string | null;
+  statusReason?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
+}
+
+export interface UpdateEmployeeRequest {
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  position?: string | null;
+  baseSalary: number;
+  departmentId?: string | null;
+  businessUnitId?: string | null;
+  joinedDate?: string | null;
+  status?: string;
+  employmentType?: EmploymentTypeValue | null;
+  partTimeCalculationMethod?: PartTimeCalculationMethodValue | null;
+  partTimeUnitRate?: number | null;
+  cvUrlOrPath?: string | null;
+  professionalSummary?: string | null;
+  skills?: string | null;
+  experience?: string | null;
+  statusReason?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
+}
+
+export interface AssignStaffRequest {
+  employeeId: string;
+  roleInClass: string;
+  compensationRate: number;
+  notes?: string | null;
+}
+
+export interface UpdateCscaStaffRequest {
+  roleInClass: string;
+  compensationRate: number;
+  notes?: string | null;
+}
+
+// ── HR Payroll & Attendance ──
+// Matches InternalManagement.Domain.Enums.PayrollStatus (integer 0..6)
+export const PayrollStatus = {
+  Draft: 0,
+  Calculated: 1,
+  Reviewing: 2,
+  Approved: 3,
+  Paid: 4,
+  Published: 5,
+  Cancelled: 6,
+} as const;
+
+export type PayrollStatusValue = (typeof PayrollStatus)[keyof typeof PayrollStatus];
+
+export interface PayrollPeriodDto {
+  id: string;
+  companyId: string;
+  businessUnitId?: string | null;
+  name: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  status: PayrollStatusValue;
+  totalGrossAmount: number;
+  totalNetAmount: number;
+  payslipCount: number;
+  calculatedAt?: string | null;
+  approvedAt?: string | null;
+  createdAt: string;
+}
+
+export interface PayslipDto {
+  id: string;
+  payrollPeriodId: string;
+  payrollPeriodName: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  departmentName?: string | null;
+  position?: string | null;
+  baseSalary: number;
+  standardWorkDays: number;
+  actualWorkDays: number;
+  grossSalary: number;
+  allowances: number;
+  deductions: number;
+  netSalary: number;
+  status: PayrollStatusValue;
+  publishedAt?: string | null;
+  createdAt: string;
+  employmentType: EmploymentTypeValue;
+  employmentTypeNameVi: string;
+  partTimeCalculationMethod?: PartTimeCalculationMethodValue | null;
+  partTimeCalculationMethodNameVi?: string | null;
+  partTimeUnitRate?: number | null;
+  actualWorkHours: number;
+  actualShifts: number;
+  kpiBonus: number;
+  healthInsurance: number;
+  totalIncome: number;
+  totalDeductions: number;
+  workEarnings: number;
+}
+
+export interface PayrollAdjustmentDto {
+  id: string;
+  payrollPeriodId: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  type: string;
+  amount: number;
+  reason: string;
+  createdAt: string;
+  vietnameseName: string;
+  category: string;
+}
+
+export interface PayrollWorkEntryDto {
+  id: string;
+  payrollPeriodId: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  workType: string;
+  referenceCode: string;
+  title: string;
+  evidenceUrl?: string | null;
+  workDate: string; // YYYY-MM-DD
+  quantity: number;
+  unitRate: number;
+  amount: number;
+  isVoided: boolean;
+  createdAt: string;
+}
+
+export interface PayrollPeriodDetailDto {
+  id: string;
+  companyId: string;
+  businessUnitId?: string | null;
+  name: string;
+  startDate: string;
+  endDate: string;
+  status: PayrollStatusValue;
+  totalGrossAmount: number;
+  totalNetAmount: number;
+  calculatedAt?: string | null;
+  approvedAt?: string | null;
+  createdAt: string;
+  payslips: PayslipDto[];
+  adjustments: PayrollAdjustmentDto[];
+}
+
+export interface CreatePayrollPeriodRequest {
+  name: string;
+  startDate: string;
+  endDate: string;
+  businessUnitId?: string | null;
+}
+
+export interface CreatePayrollAdjustmentRequest {
+  employeeId: string;
+  type: string;
+  amount: number;
+  reason: string;
+}
+
+export interface CreatePayrollWorkEntryRequest {
+  employeeId: string;
+  workType: string;
+  referenceCode: string;
+  title: string;
+  workDate: string;
+  quantity: number;
+  unitRate: number;
+  evidenceUrl?: string | null;
+}
+
+export interface PayrollCalculationResultDto {
+  payrollPeriodId: string;
+  payrollPeriodName: string;
+  totalEmployeesProcessed: number;
+  totalGrossAmount: number;
+  totalNetAmount: number;
+  payslips: PayslipDto[];
+}
+
+export interface AttendanceRecordDto {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  departmentName?: string | null;
+  date: string; // YYYY-MM-DD
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
+  workHours: number;
+  status: string;
+  importBatchId?: string | null;
+}
+
+export interface AttendanceSummaryDto {
+  totalRecords: number;
+  presentCount: number;
+  lateCount: number;
+  absentCount: number;
+  leaveCount: number;
+  totalWorkHours: number;
+}
+
+export interface CreateAttendanceRecordRequest {
+  employeeId: string;
+  date: string;
+  checkInTime?: string | null;
+  checkOutTime?: string | null;
+  workHours: number;
+  status: string;
+}
+
+// ── Module 08: Interview, EdTech (Questions/Customers/Subscriptions) & Internal Data ──
+export interface InterviewCustomerDto {
+  id: string;
+  sourceSystem: string;
+  sourceId: string;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  packageName: string;
+  sessionCount: number;
+  paidAmount: number;
+  status: PaymentStatusValue;
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
+export interface CreateInterviewCustomerRequest {
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  packageName: string;
+  sessionCount: number;
+  paidAmount: number;
+  status: PaymentStatusValue;
+}
+
+export interface InterviewFinancialSummaryDto {
+  totalCustomers: number;
+  paidCustomers: number;
+  totalRevenue: number;
+  totalSessions?: number;
+}
+
+export interface QuestionChoiceDto {
+  id?: string;
+  label: string;
+  contentHtml: string;
+  isCorrect: boolean;
+  orderIndex: number;
+}
+
+export interface QuestionDto {
+  id: string;
+  bankName: string;
+  subjectName?: string | null;
+  topicName?: string | null;
+  difficultyLevel: string;
+  currentVersionId?: string | null;
+  currentVersionNumber: number;
+  status: string;
+  contentHtml: string;
+  explanationHtml?: string | null;
+  choices: QuestionChoiceDto[];
+  tags: string[];
+}
+
+export interface CreateQuestionRequest {
+  bankName: string;
+  subjectName?: string | null;
+  topicName?: string | null;
+  difficultyLevel: string;
+  contentHtml: string;
+  explanationHtml?: string | null;
+  choices: Array<{ label: string; contentHtml: string; isCorrect: boolean; orderIndex: number }>;
+  tags?: string[] | null;
+}
+
+export interface EdTechCustomerSummaryDto {
+  id: string;
+  sourceId: string;
+  fullName: string;
+  email: string;
+  phoneNumber?: string | null;
+  subscriptionCount: number;
+  totalPaidAmount: number;
+  createdAt: string;
+}
+
+export interface EdTechSubscriptionDto {
+  id: string;
+  customerId: string;
+  customerName: string;
+  packageName: string;
+  startsAt: string;
+  expiresAt: string;
+  status: string;
+}
+
+export interface InternalCustomerDto {
+  id: string;
+  code: string;
+  name: string;
+  contactPerson?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  source?: string | null;
+  status: string;
+  statusName: string;
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface UpsertInternalCustomerRequest {
+  code: string;
+  name: string;
+  contactPerson?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  source?: string | null;
+  status: string;
+  notes?: string | null;
+}
+
+export interface InternalResourceDto {
+  id: string;
+  code: string;
+  title: string;
+  resourceType: string;
+  resourceTypeName: string;
+  storageUri: string;
+  version: string;
+  status: string;
+  statusName: string;
+  tags: string[];
+  notes?: string | null;
+  createdAt: string;
+}
+
+export interface UpsertInternalResourceRequest {
+  code: string;
+  title: string;
+  resourceType: string;
+  storageUri: string;
+  version?: string;
+  status?: string;
+  tags?: string[] | null;
+  notes?: string | null;
+}
+
+// ── Module 09: LMS Integration & System Sync ──
+export interface LmsIntegrationOverviewDto {
+  totalCourses: number;
+  mappedCourses: number;
+  readyCourseMappings: number;
+  activeAccounts: number;
+  pendingAccounts: number;
+  activeGrants: number;
+  pendingOutbox: number;
+  failedOutbox: number;
+  deadLetterOutbox: number;
+  lastSuccessfulDispatchAt?: string | null;
+}
+
+export interface LmsCourseMappingDto {
+  courseId: string;
+  courseSourceId: string;
+  courseTitle: string;
+  classSummary: string;
+  classCount: number;
+  courseSlug?: string | null;
+  mappingId?: string | null;
+  externalCourseId?: string | null;
+  lmsCourseId?: number | null;
+  lmsCourseSlug?: string | null;
+  status?: string | null;
+  lastSyncedAt?: string | null;
+  lastSyncError?: string | null;
+}
+
+export interface UpsertLmsCourseMappingRequest {
+  externalCourseId?: string | null;
+  lmsCourseId?: number | null;
+  lmsCourseSlug?: string | null;
+  enableAccess: boolean;
+}
+
+export interface LmsOutboxItemDto {
+  id: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  status: string;
+  attemptCount: number;
+  createdAt: string;
+  nextAttemptAt?: string | null;
+  publishedAt?: string | null;
+  correlationId?: string | null;
+  lastError?: string | null;
+}
+
+export interface SyncRunDto {
+  id: string;
+  sourceSystem: string;
+  entityType: string;
+  startedAt: string;
+  completedAt?: string | null;
+  status: string;
+  recordsRead: number;
+  recordsWritten: number;
+  recordsSkipped: number;
+  recordsFailed: number;
+  errorMessage?: string | null;
+}
+
+export interface DeadLetterDto {
+  id: string;
+  sourceSystem: string;
+  entityType: string;
+  sourceId: string;
+  errorCode?: string | null;
+  errorMessage: string;
+  retryCount: number;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface ForgotPasswordRequest {
+  usernameOrEmail: string;
+  fullName?: string | null;
+  phoneNumber?: string | null;
+  note?: string | null;
+}
+
+export interface UpdateCscaClassRequest {
+  name: string;
+  batch: string;
+  schedule: string;
+  tuitionFee: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  status: string;
+  courseId?: string | null;
+  isTrial?: boolean;
+  classType?: string | null;
+  recordingContentMode?: string | null;
+  sourceClassId?: string | null;
 }

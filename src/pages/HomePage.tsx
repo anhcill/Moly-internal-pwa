@@ -27,6 +27,16 @@ export function HomePage() {
   const canViewStudents = hasPermission(PERMISSIONS.EdTechCustomersView);
   const canViewClasses = hasPermission(PERMISSIONS.CscaClassesView);
   const canEnroll = hasPermission(PERMISSIONS.CscaStudentsManage);
+  const canViewStaff = hasPermission(PERMISSIONS.EmployeesView);
+  const canViewPayroll =
+    hasPermission(PERMISSIONS.PayrollViewAll) || hasPermission(PERMISSIONS.PayrollViewPersonal);
+  const canViewOperations =
+    hasPermission(PERMISSIONS.InterviewCustomersView) ||
+    hasPermission(PERMISSIONS.QuestionsView) ||
+    hasPermission(PERMISSIONS.InternalCustomersView) ||
+    hasPermission(PERMISSIONS.InternalResourcesView);
+  const canViewSystemSync =
+    hasPermission(PERMISSIONS.SystemSyncView) || hasPermission(PERMISSIONS.DeadLettersManage);
 
   const studentsQuery = useQuery({
     queryKey: ['csca-students', ''],
@@ -240,6 +250,103 @@ export function HomePage() {
                     </button>
                   );
                 })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* STAFF, PAYROLL, OPERATIONS & LMS SYNC QUICK ENTRIES */}
+        {(canViewStaff || canViewPayroll || canViewOperations || canViewSystemSync) && (
+          <section className="card" style={{ gap: 10 }}>
+            {canViewStaff && (
+              <div className="card-heading">
+                <div>
+                  <h2 className="card-title">Giáo viên & nhân sự</h2>
+                  <div className="student-card__meta" style={{ marginTop: 2 }}>
+                    Danh bạ, đơn giá theo giờ & phân công giảng dạy CSCA
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => navigate('/staff')}
+                >
+                  Mở danh bạ
+                </button>
+              </div>
+            )}
+            {canViewPayroll && (
+              <div
+                className="card-heading"
+                style={
+                  canViewStaff
+                    ? { borderTop: '1px solid var(--moly-border)', paddingTop: 10 }
+                    : undefined
+                }
+              >
+                <div>
+                  <h2 className="card-title">Lương HR & chấm công</h2>
+                  <div className="student-card__meta" style={{ marginTop: 2 }}>
+                    {hasPermission(PERMISSIONS.PayrollViewAll)
+                      ? 'Kỳ lương, đầu việc, duyệt/chi & chấm công tháng'
+                      : 'Xem phiếu lương cá nhân đã phát hành'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => navigate('/payroll')}
+                >
+                  Mở lương
+                </button>
+              </div>
+            )}
+            {canViewOperations && (
+              <div
+                className="card-heading"
+                style={
+                  canViewStaff || canViewPayroll
+                    ? { borderTop: '1px solid var(--moly-border)', paddingTop: 10 }
+                    : undefined
+                }
+              >
+                <div>
+                  <h2 className="card-title">EdTech, Interview & Nội bộ</h2>
+                  <div className="student-card__meta" style={{ marginTop: 2 }}>
+                    Khách Interview, ngân hàng câu hỏi, thuê bao & kho tài liệu
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => navigate('/operations')}
+                >
+                  Mở mục
+                </button>
+              </div>
+            )}
+            {canViewSystemSync && (
+              <div
+                className="card-heading"
+                style={
+                  canViewStaff || canViewPayroll || canViewOperations
+                    ? { borderTop: '1px solid var(--moly-border)', paddingTop: 10 }
+                    : undefined
+                }
+              >
+                <div>
+                  <h2 className="card-title">Hệ thống & đồng bộ LMS</h2>
+                  <div className="student-card__meta" style={{ marginTop: 2 }}>
+                    Mapping khóa học, hàng chờ Outbox, lịch sử & Dead Letter
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => navigate('/system-sync')}
+                >
+                  Kiểm tra
+                </button>
               </div>
             )}
           </section>

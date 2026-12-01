@@ -22,6 +22,14 @@ export function AccountPage() {
     null,
   );
   const [capability, setCapability] = useState<BiometricCapability>({ supported: false });
+  const [pwSheetOpen, setPwSheetOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMessage, setPwMessage] = useState<{ type: 'success' | 'danger'; text: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     checkBiometricCapability().then(setCapability);
@@ -87,12 +95,47 @@ export function AccountPage() {
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMessage(null);
+    if (!currentPassword || !newPassword) {
+      setPwMessage({ type: 'danger', text: 'Vui lòng nhập mật khẩu hiện tại và mật khẩu mới.' });
+      return;
+    }
+    if (newPassword.length < 6) {
+      setPwMessage({ type: 'danger', text: 'Mật khẩu mới cần ít nhất 6 ký tự.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwMessage({ type: 'danger', text: 'Mật khẩu xác nhận không khớp.' });
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const msg = await bffApi.changePassword({ currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwMessage({ type: 'success', text: msg });
+    } catch (err) {
+      setPwMessage({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Đổi mật khẩu thất bại.',
+      });
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
   if (!user) return null;
 
   const keyChecks = [
     { label: 'Xem danh sách học viên', ok: hasPermission(PERMISSIONS.EdTechCustomersView) },
     { label: 'Ghi danh & sửa học viên', ok: hasPermission(PERMISSIONS.CscaStudentsManage) },
     { label: 'Xem & tạo lớp CSCA', ok: hasPermission(PERMISSIONS.CscaClassesManage) },
+    { label: 'Quản lý nhân sự & giáo viên', ok: hasPermission(PERMISSIONS.EmployeesManage) },
+    { label: 'Xem & duyệt bảng lương HR', ok: hasPermission(PERMISSIONS.PayrollViewAll) },
+    { label: 'Xem phiếu lương cá nhân', ok: hasPermission(PERMISSIONS.PayrollViewPersonal) },
     { label: 'Tạo khóa học EdTech', ok: hasPermission(PERMISSIONS.CoursesManage) },
     { label: 'Thu/hoàn công nợ tài chính', ok: hasPermission(PERMISSIONS.FinanceTransactionsManage) },
   ];
@@ -198,6 +241,31 @@ export function AccountPage() {
           )}
         </section>
 
+        {/* PASSWORD & SYSTEM TOOLS */}
+        <section className="card" style={{ gap: 10 }}>
+          <h2 className="card-title">Bảo mật & tiện ích hệ thống</h2>
+          <button
+            type="button"
+            className="btn btn--secondary btn--full"
+            onClick={() => {
+              setPwMessage(null);
+              setPwSheetOpen(true);
+            }}
+          >
+            Đổi mật khẩu đăng nhập
+          </button>
+          {(hasPermission(PERMISSIONS.SystemSyncView) ||
+            hasPermission(PERMISSIONS.DeadLettersManage)) && (
+            <button
+              type="button"
+              className="btn btn--neutral btn--full"
+              onClick={() => navigate('/system-sync')}
+            >
+              Mở trung tâm đồng bộ LMS & Dead Letter
+            </button>
+          )}
+        </section>
+
         <section className="card">
           <h2 className="card-title">Quyền hiện tại (từ /auth/me)</h2>
           {keyChecks.map((item) => (
@@ -231,6 +299,73 @@ export function AccountPage() {
           </button>
         </div>
       </main>
+
+      {pwSheetOpen && (
+        <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Đổi mật khẩu">
+          <div className="sheet">
+            <div className="sheet__handle" />
+            <div className="header-row">
+              <h2 className="sheet__title" style={{ margin: 0 }}>
+                Đổi mật khẩu
+              </h2>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setPwSheetOpen(false)}
+              >
+                Đóng
+              </button>
+            </div>
+            {pwMessage && (
+              <div className={`alert alert--${pwMessage.type}`} role="status">
+                {pwMessage.text}
+              </div>
+            )}
+            <form
+              onSubmit={handleChangePassword}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <label className="field">
+                <span className="field__label">Mật khẩu hiện tại *</span>
+                <input
+                  type="password"
+                  className="field__input"
+                  autoComplete="current-password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Mật khẩu mới *</span>
+                <input
+                  type="password"
+                  className="field__input"
+                  autoComplete="new-password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Nhập lại mật khẩu mới *</span>
+                <input
+                  type="password"
+                  className="field__input"
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </label>
+              <button type="submit" className="btn btn--primary btn--full" disabled={pwBusy}>
+                {pwBusy ? 'Đang cập nhật...' : 'Xác nhận đổi mật khẩu'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       <BottomNav />
     </>
   );

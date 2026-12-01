@@ -201,5 +201,37 @@ describe('FinancePage reports, ledger, and teacher payments', () => {
         }),
       );
     });
+
+    // 3. Edit teacher payroll & toggle LMS visibility (v2.7.3)
+    const payrollSpy = vi.spyOn(bffApi, 'updateTeacherPayrollFull').mockResolvedValue({
+      teacher: {
+        employeeId: 'emp-1',
+        teacherName: 'Thầy Nguyễn Văn B',
+        earnedAmount: 8_000_000,
+        projectedAmount: 8_000_000,
+        settledAmount: 2_000_000,
+        advancesIssued: 1_000_000,
+        advancesReturned: 0,
+        remainingAdvance: 1_000_000,
+        unpaidEarned: 6_000_000,
+        advances: [],
+        advancesApplied: 0,
+        paymentStatus: 'partial',
+        salaryVisibleToTeacher: false,
+      },
+      syncedToLms: true,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh lương' }));
+    expect(await screen.findByText(/CHỈNH LƯƠNG GIÁO VIÊN/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu bảng lương & đồng bộ LMS' }));
+
+    await waitFor(() => {
+      expect(payrollSpy).toHaveBeenCalledWith(
+        'emp-1',
+        expect.objectContaining({ salaryVisibleToTeacher: false }),
+      );
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { ApiClientError } from '../lib/apiClient';
+import { ApiClientError, bffApi } from '../lib/apiClient';
 import {
   checkBiometricCapability,
   formatWebAuthnError,
@@ -18,6 +18,14 @@ export function LoginPage() {
   const [bioSubmitting, setBioSubmitting] = useState(false);
   const [capability, setCapability] = useState<BiometricCapability>({ supported: false });
   const [error, setError] = useState<string | null>(null);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotIdentity, setForgotIdentity] = useState('');
+  const [forgotPhone, setForgotPhone] = useState('');
+  const [forgotNote, setForgotNote] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotMsg, setForgotMsg] = useState<{ type: 'success' | 'danger'; text: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     checkBiometricCapability().then(setCapability);
@@ -63,6 +71,32 @@ export function LoginPage() {
       }
     } finally {
       setBioSubmitting(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotMsg(null);
+    if (!forgotIdentity.trim()) {
+      setForgotMsg({ type: 'danger', text: 'Vui lòng nhập tên đăng nhập hoặc email.' });
+      return;
+    }
+    setForgotBusy(true);
+    try {
+      const msg = await bffApi.forgotPassword({
+        usernameOrEmail: forgotIdentity.trim(),
+        phoneNumber: forgotPhone.trim() || null,
+        note: forgotNote.trim() || null,
+      });
+      setForgotMsg({ type: 'success', text: msg });
+      setForgotNote('');
+    } catch (err) {
+      setForgotMsg({
+        type: 'danger',
+        text: err instanceof Error ? err.message : 'Không thể gửi yêu cầu cấp lại mật khẩu.',
+      });
+    } finally {
+      setForgotBusy(false);
     }
   };
 
@@ -172,12 +206,91 @@ export function LoginPage() {
           >
             {submitting ? 'Đang đăng nhập...' : 'Đăng nhập bằng mật khẩu'}
           </button>
+
+          <button
+            type="button"
+            className="text-link-btn"
+            style={{ alignSelf: 'center', marginTop: 2 }}
+            onClick={() => {
+              setForgotIdentity(username);
+              setForgotMsg(null);
+              setForgotOpen(true);
+            }}
+          >
+            Quên mật khẩu? Gửi yêu cầu cấp lại
+          </button>
         </form>
       </div>
 
       <footer className="login-footer-note">
-        MOLY Internal PWA · Xác thực WebAuthn & cookie HttpOnly
+        MOLY Internal PWA · Xác thực WebAuthn &amp; cookie HttpOnly
       </footer>
+
+      {forgotOpen && (
+        <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Quên mật khẩu">
+          <div className="sheet">
+            <div className="sheet__handle" aria-hidden="true" />
+            <div className="header-row">
+              <h2 className="sheet__title" style={{ margin: 0 }}>
+                Yêu cầu cấp lại mật khẩu
+              </h2>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setForgotOpen(false)}
+              >
+                Đóng
+              </button>
+            </div>
+            <p className="card__hint" style={{ margin: 0 }}>
+              Yêu cầu sẽ được gửi tới Quản trị viên Tổng công ty để xác minh và cấp lại mật khẩu mới.
+            </p>
+            {forgotMsg && (
+              <div className={`alert alert--${forgotMsg.type}`} role="status">
+                {forgotMsg.text}
+              </div>
+            )}
+            <form
+              onSubmit={handleForgotSubmit}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <label className="field">
+                <span className="field__label">Tên đăng nhập hoặc email *</span>
+                <input
+                  className="field__input"
+                  required
+                  autoCapitalize="none"
+                  value={forgotIdentity}
+                  onChange={(e) => setForgotIdentity(e.target.value)}
+                  placeholder="Nhập tài khoản hoặc email"
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Số điện thoại liên hệ</span>
+                <input
+                  className="field__input"
+                  type="tel"
+                  value={forgotPhone}
+                  onChange={(e) => setForgotPhone(e.target.value)}
+                  placeholder="SĐT để Admin liên hệ lại"
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Ghi chú (tùy chọn)</span>
+                <input
+                  className="field__input"
+                  value={forgotNote}
+                  onChange={(e) => setForgotNote(e.target.value)}
+                  placeholder="VD: Quên mật khẩu trên điện thoại"
+                />
+              </label>
+              <button type="submit" className="btn btn--primary btn--full" disabled={forgotBusy}>
+                {forgotBusy ? 'Đang gửi...' : 'Gửi yêu cầu cấp lại'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
