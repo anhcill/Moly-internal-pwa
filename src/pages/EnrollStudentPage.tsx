@@ -64,8 +64,8 @@ export function EnrollStudentPage() {
 
   // Fetch classes, courses, and student directory for duplicate matching
   const classesQuery = useQuery({
-    queryKey: ['csca-classes'],
-    queryFn: () => bffApi.getClasses({ pageSize: 100 }),
+    queryKey: ['csca-classes-all'],
+    queryFn: () => bffApi.getAllClasses(),
     staleTime: 30_000,
   });
 
@@ -1223,6 +1223,7 @@ export function EnrollStudentPage() {
         <QuickCreateClassSheet
           courses={courses}
           liveClasses={classes.filter((c) => c.classType === 'LIVE' && !c.isTrial)}
+          existingClasses={classes}
           canCreateClass={canCreateClass}
           canCreateCourse={canCreateCourse}
           onClose={() => setShowQuickCreate(false)}

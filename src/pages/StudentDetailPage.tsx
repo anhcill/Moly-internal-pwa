@@ -15,6 +15,7 @@ import {
   resolveReceivableFinancialState,
 } from '../lib/tuition';
 import {
+  PaymentStatus,
   PERMISSIONS,
   type CscaStudentDirectoryDto,
   type StudentReceivableDto,
@@ -27,6 +28,14 @@ function formatDate(iso?: string | null): string {
   return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 }
 
+function toZaloPhone(phone?: string | null): string | null {
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 9) return null;
+  if (digits.startsWith('84')) return `0${digits.slice(2)}`;
+  return digits;
+}
+
 export function StudentDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -37,12 +46,15 @@ export function StudentDetailPage() {
 
   const canManageStudents = hasPermission(PERMISSIONS.CscaStudentsManage);
   const canViewFinance = hasPermission(PERMISSIONS.FinanceReportsView);
+  const canViewTx = hasPermission(PERMISSIONS.FinanceTransactionsView);
   const canManageFinance = hasPermission(PERMISSIONS.FinanceTransactionsManage);
+  const canViewClasses = hasPermission(PERMISSIONS.CscaClassesView);
 
   const navState = location.state as { student?: CscaStudentDirectoryDto } | null;
 
   const [activeAction, setActiveAction] = useState<ReceivableActionMode | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [grantingVip, setGrantingVip] = useState(false);
 
   const directoryQuery = useQuery({
     queryKey: ['csca-students', ''],
@@ -79,6 +91,33 @@ export function StudentDetailPage() {
     );
   }, [student, receivablesQuery.data]);
 
+  const attendanceReportQuery = useQuery({
+    queryKey: ['csca-class-attendance-report', student?.classId ?? ''],
+    queryFn: () => bffApi.getClassAttendanceReport(student!.classId),
+    enabled: Boolean(student?.classId && canViewClasses),
+    staleTime: 30_000,
+  });
+
+  const molyVipQuery = useQuery({
+    queryKey: ['moly-vip-student', student?.email?.trim().toLowerCase() ?? ''],
+    queryFn: () =>
+      bffApi.getMolyVipLiveStudents({
+        search: student!.email!.trim(),
+        classType: 'ALL',
+        paymentFilter: 'All',
+        includeTrial: true,
+      }),
+    enabled: Boolean(student?.email?.trim() && canViewClasses),
+    staleTime: 30_000,
+  });
+
+  const studentTransactionsQuery = useQuery({
+    queryKey: ['student-tx-history', student?.id ?? ''],
+    queryFn: () => bffApi.getFinanceTransactions({ pageIndex: 1, pageSize: 100 }),
+    enabled: Boolean(student && canViewTx && !student.isTrial),
+    staleTime: 30_000,
+  });
+
   const otherEnrollments = useMemo(() => {
     if (!student) return [];
     const profiles = buildUniqueStudentProfiles(directory);
@@ -91,9 +130,55 @@ export function StudentDetailPage() {
       (row) =>
         row.id !== student.id &&
         ((code && row.studentCode?.trim().toUpperCase() === code) ||
-          matched.enrolledClassIds.includes(row.classId) && row.studentName === matched.studentName),
+          (matched.enrolledClassIds.includes(row.classId) &&
+            row.studentName === matched.studentName)),
     );
   }, [student, directory]);
+
+  const multiClassTotals = useMemo(() => {
+    if (!student || otherEnrollments.length === 0) return null;
+    const all = [student, ...otherEnrollments];
+    let payable = 0;
+    let paid = 0;
+    let debt = 0;
+    for (const row of all) {
+      if (row.isTrial || row.paymentStatus === PaymentStatus.Cancelled) continue;
+      payable += row.payableAmount;
+      paid += row.paidAmount;
+      debt += row.debtAmount;
+    }
+    return { classCount: all.length, payable, paid, debt };
+  }, [student, otherEnrollments]);
+
+  const attendanceForStudent = useMemo(() => {
+    if (!student || !attendanceReportQuery.data) return null;
+    return (
+      attendanceReportQuery.data.students.find((s) => s.studentId === student.id) ?? null
+    );
+  }, [student, attendanceReportQuery.data]);
+
+  const molyVipInfo = useMemo(() => {
+    if (!student?.email?.trim() || !molyVipQuery.data) return null;
+    const emailLower = student.email.trim().toLowerCase();
+    return (
+      molyVipQuery.data.students.find((s) => s.email.trim().toLowerCase() === emailLower) ?? null
+    );
+  }, [student?.email, molyVipQuery.data]);
+
+  const studentPaymentHistory = useMemo(() => {
+    if (!student || !studentTransactionsQuery.data?.items) return [];
+    const nameNeedle = student.studentName.trim().toLowerCase();
+    const codeNeedle = student.studentCode?.trim().toLowerCase() || '';
+    return studentTransactionsQuery.data.items
+      .filter((tx) => {
+        if (receivable && tx.referenceId === receivable.id) return true;
+        if (tx.referenceId === student.id) return true;
+        const hay = `${tx.description} ${tx.referenceTitle ?? ''}`.toLowerCase();
+        if (codeNeedle && hay.includes(codeNeedle)) return true;
+        return nameNeedle.length >= 4 && hay.includes(nameNeedle);
+      })
+      .slice(0, 10);
+  }, [student, receivable, studentTransactionsQuery.data?.items]);
 
   if (directoryQuery.isLoading && !student) {
     return (
@@ -149,6 +234,56 @@ export function StudentDetailPage() {
   }
 
   const finance = resolveReceivableFinancialState(student, receivable);
+  const zaloPhone = toZaloPhone(student.phoneNumber);
+
+  const handleCopyReminder = async () => {
+    const duePart = finance.dueDate ? ` (hạn đóng ${formatDate(finance.dueDate)})` : '';
+    const text =
+      finance.outstandingAmount > 0
+        ? `Chào bạn ${student.studentName}, MOLY CSCA nhắc nhẹ học phí lớp ${student.classCode} (${student.className}): còn ${formatVnd(finance.outstandingAmount)}${duePart}. Cảm ơn bạn nhiều nhé!`
+        : `Chào bạn ${student.studentName}, xác nhận học phí lớp ${student.classCode} (${student.className}) đã hoàn tất (${formatVnd(finance.netPaidAmount)}). Chúc bạn học tốt cùng MOLY!`;
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedbackBanner('Đã copy mẫu tin nhắn Zalo / nhắc học phí vào bộ nhớ tạm.');
+    } catch {
+      setFeedbackBanner(text);
+    }
+  };
+
+  const handleGrantMolyVip = async () => {
+    if (!student.email?.trim() || grantingVip || !online) return;
+    setGrantingVip(true);
+    try {
+      const res = await bffApi.grantMolyVip({
+        targets: [
+          {
+            email: student.email.trim(),
+            studentName: student.studentName,
+            sourceClassCodes: student.classCode,
+          },
+        ],
+        subjectMode: 'MissingOnly',
+        tier: 'vip',
+        useClassEndDate: true,
+        allowPending: true,
+        sendEmail: true,
+        reason: `Duyệt nhanh trên PWA cho lớp ${student.classCode}`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['moly-vip-student'] });
+      const first = res.results[0];
+      setFeedbackBanner(
+        first?.message ||
+          `Đã xử lý cấp VIP Moly (${res.grantedCount} cấp ngay, ${res.pendingCount} chờ kích hoạt).`,
+      );
+    } catch (err) {
+      setFeedbackBanner(
+        err instanceof Error ? err.message : 'Không thể cấp VIP Moly cho học viên.',
+      );
+    } finally {
+      setGrantingVip(false);
+    }
+  };
 
   const handleReceivableUpdated = async (_updated: StudentReceivableDto, message: string) => {
     setActiveAction(null);
@@ -156,7 +291,9 @@ export function StudentDetailPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['csca-students'] }),
       queryClient.invalidateQueries({ queryKey: ['finance-receivables'] }),
+      queryClient.invalidateQueries({ queryKey: ['student-tx-history'] }),
       queryClient.invalidateQueries({ queryKey: ['csca-classes'] }),
+      queryClient.invalidateQueries({ queryKey: ['csca-classes-all'] }),
     ]);
   };
 
@@ -166,6 +303,7 @@ export function StudentDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['csca-students'] }),
       queryClient.invalidateQueries({ queryKey: ['finance-receivables'] }),
       queryClient.invalidateQueries({ queryKey: ['csca-classes'] }),
+      queryClient.invalidateQueries({ queryKey: ['csca-classes-all'] }),
     ]);
     navigate('/students', { replace: true });
   };
@@ -207,9 +345,45 @@ export function StudentDetailPage() {
           </div>
         )}
 
+        {/* 1-TAP MOBILE QUICK CONTACT & DEBT REMINDER BAR */}
+        <div className="chip-row">
+          {student.phoneNumber && (
+            <a
+              href={`tel:${student.phoneNumber}`}
+              className="btn btn--secondary btn--sm"
+              style={{ textDecoration: 'none' }}
+            >
+              📞 Gọi điện
+            </a>
+          )}
+          {zaloPhone && (
+            <a
+              href={`https://zalo.me/${zaloPhone}`}
+              target="_blank"
+              rel="noreferrer"
+              className="btn btn--secondary btn--sm"
+              style={{ textDecoration: 'none' }}
+            >
+              💬 Mở Zalo
+            </a>
+          )}
+          {!student.isTrial && (
+            <button
+              type="button"
+              className="btn btn--neutral btn--sm"
+              onClick={handleCopyReminder}
+            >
+              📋 Copy nhắc học phí
+            </button>
+          )}
+        </div>
+
         {/* TRIAL -> OFFICIAL CONVERSION CALLOUT */}
         {student.isTrial && canManageStudents && (
-          <section className="card" style={{ background: '#f0f8ff', borderColor: '#bae0fc' }}>
+          <section
+            className="card"
+            style={{ background: 'var(--moly-soft)', borderColor: 'var(--moly-border)' }}
+          >
             <div className="card-heading">
               <h2 className="card-title">Học viên lớp học thử (0 ₫)</h2>
               <span className="pill pill--trial">Học thử</span>
@@ -235,7 +409,7 @@ export function StudentDetailPage() {
         {/* CARD 1: PROFILE & CLASS */}
         <section className="card">
           <div className="card-heading">
-            <h2 className="card-title">Hồ sơ & lớp học</h2>
+            <h2 className="card-title">Hồ sơ &amp; lớp học</h2>
             {canManageStudents && (
               <button
                 type="button"
@@ -254,9 +428,14 @@ export function StudentDetailPage() {
           <div className="kv-card">
             <div className="kv-row">
               <span className="kv-row__label">Lớp học</span>
-              <span className="kv-row__value">
-                {student.classCode} · {student.className}
-              </span>
+              <button
+                type="button"
+                className="text-link-btn"
+                style={{ padding: 0, textAlign: 'right' }}
+                onClick={() => navigate(`/classes/${student.classId}`)}
+              >
+                {student.classCode} · {student.className} →
+              </button>
             </div>
             <div className="kv-row">
               <span className="kv-row__label">Khóa học</span>
@@ -324,7 +503,7 @@ export function StudentDetailPage() {
         {/* CARD 2: TUITION & RECEIVABLE LEDGER */}
         <section className="card">
           <div className="card-heading">
-            <h2 className="card-title">Học phí & công nợ</h2>
+            <h2 className="card-title">Học phí &amp; công nợ</h2>
             <span className="pill pill--muted">
               {finance.hasPersistedReceivable ? 'Đã mở sổ công nợ' : 'Ghi danh ban đầu'}
             </span>
@@ -394,7 +573,7 @@ export function StudentDetailPage() {
           )}
         </section>
 
-        {/* CARD 3: FINANCIAL ACTIONS & CLASS REMOVAL */}
+        {/* CARD 3: FINANCIAL ACTIONS */}
         {!student.isTrial && canManageFinance && !finance.isCancelled && (
           <section className="card">
             <h2 className="card-title">Thao tác tài chính</h2>
@@ -435,10 +614,176 @@ export function StudentDetailPage() {
           </section>
         )}
 
-        {/* OTHER ENROLLMENTS FOR THIS SAME STUDENT */}
+        {/* CARD 4: MOLY VIP STATUS & QUICK GRANT */}
+        {student.email && molyVipInfo && (
+          <section className="card">
+            <div className="card-heading">
+              <h2 className="card-title">Tài khoản VIP Moly</h2>
+              <span
+                className={`pill ${
+                  molyVipInfo.syncStatus === 'Covered'
+                    ? 'pill--success'
+                    : molyVipInfo.syncStatus === 'PendingCreated'
+                      ? 'pill--soft'
+                      : 'pill--warning'
+                }`}
+              >
+                {molyVipInfo.syncStatusLabel || molyVipInfo.syncStatus}
+              </span>
+            </div>
+            <div className="kv-card">
+              <div className="kv-row">
+                <span className="kv-row__label">Gói hiện tại</span>
+                <span className="kv-row__value">
+                  {molyVipInfo.molyIsActiveVip
+                    ? `${molyVipInfo.molyTier.toUpperCase()} · Hết hạn ${formatDate(molyVipInfo.molyExpiresAt)}`
+                    : molyVipInfo.molyExists
+                      ? 'Chưa kích hoạt VIP'
+                      : 'Chưa đăng ký tài khoản Moly'}
+                </span>
+              </div>
+              {molyVipInfo.requiredSubjects.length > 0 && (
+                <div className="kv-row">
+                  <span className="kv-row__label">Môn cần có</span>
+                  <span className="kv-row__value">{molyVipInfo.requiredSubjects.join(', ')}</span>
+                </div>
+              )}
+              {molyVipInfo.missingSubjects.length > 0 && (
+                <div className="kv-row">
+                  <span className="kv-row__label">Môn còn thiếu</span>
+                  <span className="kv-row__value" style={{ color: 'var(--moly-warning)' }}>
+                    {molyVipInfo.missingSubjects.join(', ')}
+                  </span>
+                </div>
+              )}
+            </div>
+            {canManageStudents &&
+              (molyVipInfo.syncStatus === 'NeedsGrant' ||
+                molyVipInfo.syncStatus === 'MissingSubjects' ||
+                molyVipInfo.syncStatus === 'NeedsPending' ||
+                molyVipInfo.syncStatus === 'Expired') && (
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm btn--full"
+                  disabled={!online || grantingVip}
+                  onClick={handleGrantMolyVip}
+                >
+                  {grantingVip ? 'Đang cấp VIP Moly...' : '⚡ Duyệt cấp VIP Moly ngay'}
+                </button>
+              )}
+          </section>
+        )}
+
+        {/* CARD 5: STUDENT ATTENDANCE SUMMARY */}
+        {attendanceForStudent && (
+          <section className="card">
+            <div className="card-heading">
+              <h2 className="card-title">Chuyên cần lớp {student.classCode}</h2>
+              <span
+                className={`pill ${
+                  attendanceForStudent.attendanceRatePercent >= 80
+                    ? 'pill--success'
+                    : attendanceForStudent.attendanceRatePercent >= 60
+                      ? 'pill--warning'
+                      : 'pill--danger'
+                }`}
+              >
+                {attendanceForStudent.attendanceRatePercent.toFixed(0)}%
+              </span>
+            </div>
+            <div className="summary-strip" style={{ border: 'none', padding: 0 }}>
+              <div className="summary-strip__item">
+                <span>Có mặt:</span>
+                <strong style={{ color: 'var(--moly-success)' }}>
+                  {attendanceForStudent.presentCount}
+                </strong>
+              </div>
+              <div className="summary-strip__item">
+                <span>Muộn:</span>
+                <strong style={{ color: 'var(--moly-warning)' }}>
+                  {attendanceForStudent.lateCount}
+                </strong>
+              </div>
+              <div className="summary-strip__item">
+                <span>Vắng:</span>
+                <strong style={{ color: 'var(--moly-danger)' }}>
+                  {attendanceForStudent.absentCount}
+                </strong>
+              </div>
+              <div className="summary-strip__item">
+                <span>Phép:</span>
+                <strong>{attendanceForStudent.excusedCount}</strong>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* CARD 6: DETAILED PAYMENT / RECEIPT HISTORY */}
+        {studentPaymentHistory.length > 0 && (
+          <section className="card">
+            <h2 className="card-title">
+              Lịch sử phiếu thu / hoàn ({studentPaymentHistory.length})
+            </h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {studentPaymentHistory.map((tx) => {
+                const isIncome = tx.transactionType === 'Income';
+                return (
+                  <div key={tx.id} className="kv-card" style={{ gap: 4 }}>
+                    <div className="student-card__top">
+                      <span style={{ fontWeight: 600, fontSize: 13 }}>{tx.description}</span>
+                      <span
+                        className="student-card__money"
+                        style={{ color: isIncome ? 'var(--moly-success)' : 'var(--moly-danger)' }}
+                      >
+                        {isIncome ? '+' : '−'}
+                        {formatVnd(tx.amount)}
+                      </span>
+                    </div>
+                    <div className="student-card__meta">
+                      {formatDate(tx.transactionDate)}
+                      {tx.cashAccountName ? ` · ${tx.cashAccountName}` : ''}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* OTHER ENROLLMENTS & MULTI-CLASS AGGREGATE */}
         {otherEnrollments.length > 0 && (
           <section className="card">
-            <h2 className="card-title">Các lớp khác của học viên ({otherEnrollments.length})</h2>
+            <h2 className="card-title">
+              Tổng hợp toàn bộ lớp của học viên ({otherEnrollments.length + 1} lớp)
+            </h2>
+            {multiClassTotals && (
+              <div className="summary-strip">
+                <div className="summary-strip__item">
+                  <span>Tổng phải thu:</span>
+                  <strong>{formatVnd(multiClassTotals.payable)}</strong>
+                </div>
+                <div className="summary-strip__item">
+                  <span>Đã thu:</span>
+                  <strong style={{ color: 'var(--moly-success)' }}>
+                    {formatVnd(multiClassTotals.paid)}
+                  </strong>
+                </div>
+                <div className="summary-strip__item">
+                  <span>Tổng nợ chung:</span>
+                  <strong
+                    style={{
+                      color:
+                        multiClassTotals.debt > 0
+                          ? 'var(--moly-warning)'
+                          : 'var(--moly-success)',
+                    }}
+                  >
+                    {formatVnd(multiClassTotals.debt)}
+                  </strong>
+                </div>
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {otherEnrollments.map((other) => (
                 <button
@@ -473,7 +818,7 @@ export function StudentDetailPage() {
           </section>
         )}
 
-        {/* REMOVE FROM CLASS (SEPARATE FROM CANCEL RECEIVABLE) */}
+        {/* REMOVE FROM CLASS */}
         {canManageStudents && (
           <section className="card">
             <div className="card-heading">

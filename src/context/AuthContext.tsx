@@ -1,12 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { bffApi, type BiometricStatusDto } from '../lib/apiClient';
+import { ApiClientError, bffApi, type BiometricStatusDto } from '../lib/apiClient';
 import { assertPlatformBiometricCredential } from '../lib/webauthn';
 import type { UserDto } from '../types/api';
 
 interface AuthContextValue {
   user: UserDto | null;
   isLoading: boolean;
+  serverStatusError: string | null;
+  isMaintenance: boolean;
+  retrySessionCheck: () => Promise<void>;
   biometricStatus: BiometricStatusDto;
   refreshBiometricStatus: () => Promise<void>;
   login: (username: string, password: string) => Promise<UserDto>;
@@ -18,42 +21,78 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function isTransientServerFailure(err: unknown): err is ApiClientError {
+  return (
+    err instanceof ApiClientError &&
+    (err.status === 502 || err.status === 503 || err.status === 504 || err.isNetworkError || err.isMaintenance)
+  );
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<UserDto | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [serverStatusError, setServerStatusError] = useState<string | null>(null);
+  const [isMaintenance, setIsMaintenance] = useState(false);
   const [biometricStatus, setBiometricStatus] = useState<BiometricStatusDto>({ enrolled: false });
+  const mountedRef = useRef(true);
 
   const refreshBiometricStatus = useCallback(async () => {
     try {
       const status = await bffApi.getBiometricStatus();
-      setBiometricStatus(status);
+      if (mountedRef.current) setBiometricStatus(status);
     } catch {
-      setBiometricStatus({ enrolled: false });
+      if (mountedRef.current) setBiometricStatus({ enrolled: false });
+    }
+  }, []);
+
+  const checkSession = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const [meResult, bioResult] = await Promise.allSettled([
+        bffApi.getMe(),
+        bffApi.getBiometricStatus(),
+      ]);
+      if (!mountedRef.current) return;
+
+      setBiometricStatus(bioResult.status === 'fulfilled' ? bioResult.value : { enrolled: false });
+
+      if (meResult.status === 'fulfilled') {
+        setUser(meResult.value);
+        setServerStatusError(null);
+        setIsMaintenance(false);
+      } else if (isTransientServerFailure(meResult.reason)) {
+        setUser(null);
+        setIsMaintenance(Boolean(meResult.reason.isMaintenance));
+        setServerStatusError(
+          meResult.reason.message ||
+            'Máy chủ đang khởi động lại hoặc tạm thời chưa sẵn sàng. Vui lòng thử lại sau vài giây.',
+        );
+      } else {
+        setUser(null);
+        setServerStatusError(null);
+        setIsMaintenance(false);
+      }
+    } finally {
+      if (mountedRef.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.allSettled([bffApi.getMe(), bffApi.getBiometricStatus()])
-      .then(([meResult, bioResult]) => {
-        if (!active) return;
-        setUser(meResult.status === 'fulfilled' ? meResult.value : null);
-        setBiometricStatus(bioResult.status === 'fulfilled' ? bioResult.value : { enrolled: false });
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
+    mountedRef.current = true;
+    void checkSession();
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [checkSession]);
 
   const login = useCallback(
     async (username: string, password: string) => {
       queryClient.clear();
       const loggedInUser = await bffApi.login(username, password);
       setUser(loggedInUser);
+      setServerStatusError(null);
+      setIsMaintenance(false);
       await refreshBiometricStatus();
       return loggedInUser;
     },
@@ -66,6 +105,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const assertion = await assertPlatformBiometricCredential(options);
     const verifiedUser = await bffApi.verifyBiometricLogin(assertion);
     setUser(verifiedUser);
+    setServerStatusError(null);
+    setIsMaintenance(false);
     await refreshBiometricStatus();
     return verifiedUser;
   }, [queryClient, refreshBiometricStatus]);
@@ -76,6 +117,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       queryClient.clear();
       setUser(null);
+      setServerStatusError(null);
+      setIsMaintenance(false);
       await refreshBiometricStatus();
     }
   }, [queryClient, refreshBiometricStatus]);
@@ -87,6 +130,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Clear cached query data immediately so sensitive student/finance rows never leak across accounts
       queryClient.clear();
       setUser(null);
+      setServerStatusError(null);
+      setIsMaintenance(false);
       setBiometricStatus({ enrolled: false });
     }
   }, [queryClient]);
@@ -103,6 +148,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       isLoading,
+      serverStatusError,
+      isMaintenance,
+      retrySessionCheck: checkSession,
       biometricStatus,
       refreshBiometricStatus,
       login,
@@ -114,6 +162,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [
       user,
       isLoading,
+      serverStatusError,
+      isMaintenance,
+      checkSession,
       biometricStatus,
       refreshBiometricStatus,
       login,

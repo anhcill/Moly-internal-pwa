@@ -98,8 +98,14 @@ export interface CscaClassDto {
   tuitionFee: number;
   isTrial: boolean;
   classType: string; // LIVE | RECORDING
+  molySubjectCode?: string | null;
   recordingContentMode?: string | null; // MIRROR | INDEPENDENT
   sourceClassId?: string | null;
+  sourceClassCode?: string | null;
+  sourceClassName?: string | null;
+  curriculumSourceClassId?: string | null;
+  curriculumSourceClassCode?: string | null;
+  curriculumSourceClassName?: string | null;
   startDate?: string | null;
   endDate?: string | null;
   status: string; // Active | Completed | Cancelled
@@ -108,6 +114,10 @@ export interface CscaClassDto {
   expectedRevenue: number;
   totalDiscountAmount: number;
   totalRevenue: number;
+  totalStaffExpense?: number;
+  projectedStaffExpense?: number;
+  staffExpenseSource?: string | null;
+  netProfit?: number;
   debtAmount: number;
   createdAt: string;
 }
@@ -126,6 +136,7 @@ export interface CreateCscaClassRequest {
   classType?: string;
   recordingContentMode?: string | null;
   sourceClassId?: string | null;
+  molySubjectCode?: string | null;
 }
 
 export interface CourseDto {
@@ -291,8 +302,11 @@ export interface ClassFinancialSummaryDto {
   actualRevenue: number;
   totalStaffExpense: number;
   projectedStaffExpense: number;
+  staffExpenseSource?: string | null;
+  staffExpenseLastSyncedAt?: string | null;
   netProfit: number;
   debtAmount: number;
+  profitMarginPercent?: number;
 }
 
 export interface CscaClassDetailDto {
@@ -306,6 +320,7 @@ export interface CscaClassDetailDto {
   tuitionFee: number;
   isTrial: boolean;
   classType: string;
+  molySubjectCode?: string | null;
   recordingContentMode?: string | null;
   sourceClassId?: string | null;
   sourceClassCode?: string | null;
@@ -720,6 +735,10 @@ export interface FinanceWorkspaceMonthDto {
   openingCash: number;
   totalInflow: number;
   totalOutflow: number;
+  actualInflow?: number;
+  actualOutflow?: number;
+  forecastInflow?: number;
+  forecastOutflow?: number;
   studentCollections: number;
   teacherPayments: number;
   plannedIncome: number;
@@ -927,6 +946,10 @@ export interface PayslipDto {
   totalIncome: number;
   totalDeductions: number;
   workEarnings: number;
+  overtimePay?: number;
+  socialInsuranceEmployee?: number;
+  socialInsuranceEmployer?: number;
+  personalIncomeTax?: number;
 }
 
 export interface PayrollAdjustmentDto {
@@ -1287,4 +1310,469 @@ export interface UpdateCscaClassRequest {
   classType?: string | null;
   recordingContentMode?: string | null;
   sourceClassId?: string | null;
+  molySubjectCode?: string | null;
+}
+
+// ── Day 5–8 Parity: Notifications, CRM Leads, Self-Service & HR Quick Approvals ──
+
+export interface AppNotificationDto {
+  id: string;
+  category: string; // Debt | Inventory | Payroll | DeadLetter | HR
+  severity: string; // Info | Warning | Critical
+  title: string;
+  message: string;
+  targetType?: string | null;
+  targetId?: string | null;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+}
+
+export interface NotificationFeedDto {
+  unreadCount: number;
+  items: AppNotificationDto[];
+}
+
+export interface AlertsScanResultDto {
+  createdCount: number;
+  debtAlerts: number;
+  inventoryAlerts: number;
+  payrollAlerts: number;
+  deadLetterAlerts: number;
+  scannedAtUtc: string;
+}
+
+export type CrmLeadStage =
+  | 'New'
+  | 'Contacted'
+  | 'TrialScheduled'
+  | 'Quoted'
+  | 'Won'
+  | 'Lost';
+
+export const CRM_LEAD_STAGES: readonly CrmLeadStage[] = [
+  'New',
+  'Contacted',
+  'TrialScheduled',
+  'Quoted',
+  'Won',
+  'Lost',
+] as const;
+
+export const CRM_LEAD_SOURCES = [
+  'Facebook',
+  'TikTok',
+  'Zalo',
+  'Website',
+  'Referral',
+  'WalkIn',
+] as const;
+
+export const CRM_INTEREST_TYPES = [
+  { value: 'CSCA_CLASS', label: 'Lớp CSCA' },
+  { value: 'MOCK_INTERVIEW', label: 'Mock Interview' },
+  { value: 'FASHION_ORDER', label: 'Đơn Thời trang' },
+] as const;
+
+export const CRM_ACTIVITY_TYPES = [
+  { value: 'Call', label: 'Cuộc gọi' },
+  { value: 'Zalo', label: 'Nhắn Zalo' },
+  { value: 'Email', label: 'Email' },
+  { value: 'Note', label: 'Ghi chú' },
+] as const;
+
+export interface CrmLeadActivityDto {
+  id: string;
+  leadId: string;
+  activityType: string; // Call | Zalo | Email | Note | StageChanged | Converted
+  content: string;
+  nextFollowUpAt?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface CrmLeadDto {
+  id: string;
+  leadCode: string;
+  businessSegment: number | string;
+  partyId?: string | null;
+  fullName: string;
+  phone?: string | null;
+  email?: string | null;
+  source: string;
+  interestType: string;
+  interestedSubjectCode?: string | null;
+  stage: string;
+  assignedEmployeeId?: string | null;
+  assignedEmployeeName?: string | null;
+  estimatedValue: number;
+  nextFollowUpAt?: string | null;
+  lostReason?: string | null;
+  notes?: string | null;
+  convertedEntityType?: string | null;
+  convertedEntityId?: string | null;
+  convertedAt?: string | null;
+  commissionAmount: number;
+  commissionWorkEntryId?: string | null;
+  activityCount: number;
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
+export interface CrmLeadDetailDto {
+  lead: CrmLeadDto;
+  activities: CrmLeadActivityDto[];
+}
+
+export interface CreateCrmLeadRequest {
+  fullName: string;
+  phone?: string | null;
+  email?: string | null;
+  source?: string;
+  interestType?: string;
+  interestedSubjectCode?: string | null;
+  stage?: string;
+  assignedEmployeeId?: string | null;
+  estimatedValue?: number;
+  nextFollowUpAt?: string | null;
+  notes?: string | null;
+  businessSegment?: string | null;
+}
+
+export interface UpdateCrmLeadStageRequest {
+  stage: string;
+  note?: string | null;
+  lostReason?: string | null;
+  nextFollowUpAt?: string | null;
+}
+
+export interface AddCrmLeadActivityRequest {
+  activityType: string;
+  content: string;
+  nextFollowUpAt?: string | null;
+}
+
+export interface SelfProfileDto {
+  employeeId: string;
+  employeeCode: string;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  position?: string | null;
+  departmentName?: string | null;
+  baseSalary: number;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
+  hasSocialInsurance: boolean;
+  insuranceSalaryBase?: number | null;
+  dependentsCount: number;
+}
+
+export interface SelfUpdateBankDetailsRequest {
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
+}
+
+export interface LeaveRequestDto {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  leaveType: string; // Annual | Sick | Unpaid | Maternity
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  totalDays: number;
+  reason: string;
+  status: string; // Pending | Approved | Rejected
+  approvedByUserId?: string | null;
+  approvedAt?: string | null;
+  rejectionReason?: string | null;
+  createdAt: string;
+}
+
+export interface SelfCreateLeaveRequestDto {
+  leaveType: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  totalDays: number;
+  reason: string;
+}
+
+export interface OvertimeRequestDto {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  employeeName: string;
+  workDate: string; // YYYY-MM-DD
+  hours: number;
+  multiplier: number; // 1.5 | 2.0 | 3.0
+  reason: string;
+  status: string; // Pending | Approved | Rejected
+  approvedByUserId?: string | null;
+  approvedAt?: string | null;
+  rejectionReason?: string | null;
+  createdAt: string;
+}
+
+export interface SelfCreateOvertimeRequestDto {
+  workDate: string; // YYYY-MM-DD
+  hours: number;
+  multiplier: number;
+  reason: string;
+}
+
+// ── PWA Upgrade DTOs: Class Break-Even, Attendance Report, Classrooms, Moly VIP, SePay Recon & P&L ──
+
+export interface CscaClassroomDto {
+  id: string;
+  code: string;
+  name: string;
+  capacity?: number | null;
+  location?: string | null;
+  isActive: boolean;
+}
+
+export interface ClassBreakEvenAnalysisDto {
+  classId: string;
+  classCode: string;
+  className: string;
+  from: string;
+  to: string;
+  enrolledStudents: number;
+  paidStudents: number;
+  listedTuitionFee: number;
+  totalDiscountAmount: number;
+  actualRevenue: number;
+  potentialRevenue: number;
+  uncollectedTuition: number;
+  teacherAccruedCost: number;
+  teacherProjectedCost: number;
+  totalSessionsCount: number;
+  completedSessionsCount: number;
+  plannedHours: number;
+  completedHours: number;
+  averageTeacherHourlyRate: number;
+  teachersSummary: string;
+  actualFixedCost: number;
+  projectedFixedCost: number;
+  actualProfit: number;
+  projectedProfit: number;
+  averageRevenuePerStudent: number;
+  contributionMarginPerStudent: number;
+  breakEvenStudents?: number | null;
+  breakEvenRevenue?: number | null;
+  studentsAboveBreakEven?: number | null;
+  paidStudentsAboveBreakEven?: number | null;
+  breakEvenReachable: boolean;
+  teacherCostSource?: string;
+  warnings: string[];
+}
+
+export interface CscaAttendanceSessionSummaryDto {
+  sessionId: string;
+  lessonDate: string;
+  startTime: string;
+  endTime: string;
+  totalRecords: number;
+  presentCount: number;
+  lateCount: number;
+  absentCount: number;
+  excusedCount: number;
+  lastSyncedAt?: string | null;
+}
+
+export interface CscaStudentAttendanceSummaryDto {
+  studentId: string;
+  studentName: string;
+  totalRecords: number;
+  presentCount: number;
+  lateCount: number;
+  absentCount: number;
+  excusedCount: number;
+  attendanceRatePercent: number;
+}
+
+export interface CscaClassAttendanceReportDto {
+  classId: string;
+  totalStudents: number;
+  totalSessions: number;
+  totalRecords: number;
+  presentCount: number;
+  lateCount: number;
+  absentCount: number;
+  excusedCount: number;
+  attendanceRatePercent: number;
+  lastSyncedAt?: string | null;
+  sessions: CscaAttendanceSessionSummaryDto[];
+  students: CscaStudentAttendanceSummaryDto[];
+}
+
+export interface MolyVipStudentEnrollmentDto {
+  classId: string;
+  studentRecordId: string;
+  classCode: string;
+  className: string;
+  batch: string;
+  classType: string;
+  classStatus: string;
+  isTrialEffective: boolean;
+  endDate?: string | null;
+  lifecycleStatus: string;
+  daysRemaining?: number | null;
+  molySubjectCode?: string | null;
+  suggestedSubjectCode?: string | null;
+  paymentStatus: PaymentStatusValue;
+  paidAmount: number;
+  payableAmount: number;
+}
+
+export interface MolyVipLiveStudentDto {
+  email: string;
+  studentName: string;
+  phoneNumber?: string | null;
+  studentCode?: string | null;
+  enrollments: MolyVipStudentEnrollmentDto[];
+  requiredSubjects: string[];
+  molyCurrentSubjects: string[];
+  molyPendingSubjects: string[];
+  missingSubjects: string[];
+  molyExists: boolean;
+  molyUserId?: number | null;
+  molyIsActiveVip: boolean;
+  molyIsExpiredVip: boolean;
+  molyTier: string;
+  molyExpiresAt?: string | null;
+  pendingGrantCount: number;
+  syncStatus: string;
+  syncStatusLabel: string;
+  hasUnmappedClass: boolean;
+  hasEndedClassOnly: boolean;
+  hasEndingSoonClass: boolean;
+  suggestedEndDate?: string | null;
+}
+
+export interface MolyVipWorkspaceSummaryDto {
+  totalStudents: number;
+  needsApprovalCount: number;
+  missingSubjectsCount: number;
+  needsPendingAccountCount: number;
+  pendingWaitingCount: number;
+  coveredCount: number;
+  unmappedClassCount: number;
+  endingSoonClassCount: number;
+  endedClassCount: number;
+  studentsMissingEmailCount: number;
+}
+
+export interface MolyVipLiveStudentsResponseDto {
+  connected: boolean;
+  connectionMessage?: string | null;
+  summary: MolyVipWorkspaceSummaryDto;
+  students: MolyVipLiveStudentDto[];
+}
+
+export interface GrantMolyVipRequest {
+  targets: Array<{
+    email: string;
+    studentName?: string | null;
+    overrideSubjects?: string[] | null;
+    sourceClassCodes?: string | null;
+    fixedExpiresAt?: string | null;
+  }>;
+  subjectMode?: string;
+  tier?: string;
+  durationDays?: number;
+  useClassEndDate?: boolean;
+  allowPending?: boolean;
+  sendEmail?: boolean;
+  reason?: string | null;
+}
+
+export interface GrantMolyVipResponseDto {
+  total: number;
+  grantedCount: number;
+  pendingCount: number;
+  skippedCount: number;
+  failedCount: number;
+  results: Array<{
+    email: string;
+    studentName: string;
+    success: boolean;
+    status: string;
+    message: string;
+    grantedSubjects: string[];
+    vipExpiresAt?: string | null;
+  }>;
+}
+
+export interface BankReconciliationItemDto {
+  bankTransactionId: string;
+  sePayId: number;
+  transactionDateUtc: string;
+  transferType: string; // in | out
+  transferAmount: number;
+  gateway: string;
+  accountNumber: string;
+  referenceCode: string;
+  content: string;
+  matchStatus: string; // Matched | SuggestedMatch | Unmatched
+  matchedEntityType?: string | null; // CscaClassStudent | TeacherPayment | FinanceTransaction
+  matchedEntityId?: string | null;
+  suggestedLabel?: string | null;
+  confidenceScore: number;
+}
+
+export interface BankReconciliationOverviewDto {
+  totalCount: number;
+  matchedCount: number;
+  suggestedCount: number;
+  unmatchedCount: number;
+  totalIncomingAmount: number;
+  totalOutgoingAmount: number;
+  items: BankReconciliationItemDto[];
+}
+
+export interface ApplyBankMatchRequest {
+  targetEntityType: string;
+  targetEntityId?: string | null;
+  notes?: string | null;
+}
+
+export interface BankReconciliationApplyResultDto {
+  bankTransactionId: string;
+  targetEntityType: string;
+  targetEntityId: string;
+  message: string;
+}
+
+export interface PnlStatementDto {
+  year: number;
+  month?: number | null;
+  revenue: number;
+  costOfGoodsSold: number;
+  grossProfit: number;
+  operatingExpenses: number;
+  netProfit: number;
+  grossMarginPercent: number;
+  netMarginPercent: number;
+}
+
+export interface SePayOutgoingTransactionDto {
+  sePayId: number;
+  gateway: string;
+  accountNumber: string;
+  referenceCode: string;
+  transferAmount: number;
+  content: string;
+  code?: string | null;
+  transactionDateUtc: string;
+  receivedAtUtc: string;
+}
+
+export interface SePayOutgoingMatchResponseDto {
+  webhookConfigured: boolean;
+  matched: boolean;
+  transaction?: SePayOutgoingTransactionDto | null;
 }

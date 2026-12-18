@@ -9,7 +9,15 @@ import {
 } from '../lib/webauthn';
 
 export function LoginPage() {
-  const { login, loginWithBiometric, biometricStatus, refreshBiometricStatus } = useAuth();
+  const {
+    login,
+    loginWithBiometric,
+    biometricStatus,
+    refreshBiometricStatus,
+    serverStatusError,
+    isMaintenance,
+    retrySessionCheck,
+  } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -117,6 +125,22 @@ export function LoginPage() {
             </p>
           </div>
         </header>
+
+        {serverStatusError && (
+          <section className="card" style={{ padding: 14, gap: 10 }} role="alert">
+            <div style={{ fontWeight: 700, fontSize: 14 }}>
+              {isMaintenance ? 'Hệ thống đang bảo trì' : 'Máy chủ đang khởi động lại'}
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{serverStatusError}</div>
+            <button
+              type="button"
+              className="btn btn--secondary btn--full"
+              onClick={() => void retrySessionCheck()}
+            >
+              Thử kết nối lại
+            </button>
+          </section>
+        )}
 
         {biometricStatus.enrolled && capability.supported && (
           <section className="card" style={{ padding: 16, gap: 12, background: '#f8fcff' }}>

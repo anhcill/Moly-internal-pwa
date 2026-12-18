@@ -1,11 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { bffApi } from '../lib/apiClient';
+import {
+  buildBatchOptions,
+  CLASS_SUBJECT_OPTIONS,
+  generateClassName,
+  generateCourseDescription,
+  generateCourseTitle,
+  getDefaultBatch,
+  SUBJECT_MATH,
+} from '../lib/cscaCatalog';
 import { formatMoneyInput, parseMoneyInput } from '../lib/tuition';
 import type { CourseDto, CscaClassDto } from '../types/api';
 
 interface Props {
   courses: CourseDto[];
   liveClasses: CscaClassDto[];
+  existingClasses?: CscaClassDto[];
   canCreateCourse: boolean;
   canCreateClass: boolean;
   onClose: () => void;
@@ -16,6 +26,7 @@ interface Props {
 export function QuickCreateClassSheet({
   courses,
   liveClasses,
+  existingClasses = [],
   canCreateCourse,
   canCreateClass,
   onClose,
@@ -26,30 +37,86 @@ export function QuickCreateClassSheet({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // Course fields
-  const [courseTitle, setCourseTitle] = useState('');
-  const [coursePriceText, setCoursePriceText] = useState('0');
-  const [courseDesc, setCourseDesc] = useState('');
+  const defaultBatch = useMemo(() => getDefaultBatch(), []);
+  const batchOptions = useMemo(
+    () =>
+      buildBatchOptions(
+        existingClasses.map((c) => c.batch),
+        defaultBatch,
+      ),
+    [existingClasses, defaultBatch],
+  );
 
-  // Class fields (matches CreateCscaClassRequest & Desktop CreateCscaClassDialog_Click)
+  // Smart Course fields
+  const [courseKind, setCourseKind] = useState<'LIVE' | 'RECORD' | 'TRIAL' | 'COMBO'>('LIVE');
+  const [courseSubject, setCourseSubject] = useState<string>(SUBJECT_MATH);
+  const [courseBatch, setCourseBatch] = useState<string>(defaultBatch);
+  const [courseTitle, setCourseTitle] = useState<string>(() =>
+    generateCourseTitle('LIVE', SUBJECT_MATH, defaultBatch),
+  );
+  const [coursePriceText, setCoursePriceText] = useState('0');
+  const [courseDesc, setCourseDesc] = useState<string>(() =>
+    generateCourseDescription('LIVE', SUBJECT_MATH, defaultBatch),
+  );
+  const [courseManualTitle, setCourseManualTitle] = useState(false);
+
+  // Smart Class fields
   const [courseId, setCourseId] = useState<string>(courses[0]?.id ?? '');
+  const [subjectCode, setSubjectCode] = useState<string>(SUBJECT_MATH);
   const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [batch, setBatch] = useState('');
-  const [schedule, setSchedule] = useState('');
+  const [batch, setBatch] = useState<string>(defaultBatch);
   const [classType, setClassType] = useState<'LIVE' | 'RECORDING'>('LIVE');
   const [recordingMode, setRecordingMode] = useState<'MIRROR' | 'INDEPENDENT'>('MIRROR');
   const [sourceClassId, setSourceClassId] = useState<string>(liveClasses[0]?.id ?? '');
   const [isTrial, setIsTrial] = useState(false);
-  const [tuitionText, setTuitionText] = useState('0');
+  const [name, setName] = useState<string>(() =>
+    generateClassName({
+      subjectCode: SUBJECT_MATH,
+      batch: defaultBatch,
+      isTrial: false,
+      classType: 'LIVE',
+      existingClasses,
+    }),
+  );
+  const [manualName, setManualName] = useState(false);
+  const [schedule, setSchedule] = useState('');
+  const [tuitionText, setTuitionText] = useState(() =>
+    courses[0]?.price ? formatMoneyInput(courses[0].price) : '0',
+  );
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     if (!courseId && courses[0]?.id) {
       setCourseId(courses[0].id);
+      if (courses[0].price > 0 && parseMoneyInput(tuitionText) === 0) {
+        setTuitionText(formatMoneyInput(courses[0].price));
+      }
     }
-  }, [courseId, courses]);
+  }, [courseId, courses, tuitionText]);
+
+  // Auto-update class name whenever subject/batch/type/trial changes unless manually edited
+  useEffect(() => {
+    if (!manualName) {
+      setName(
+        generateClassName({
+          subjectCode,
+          batch,
+          isTrial,
+          classType,
+          existingClasses,
+        }),
+      );
+    }
+  }, [subjectCode, batch, isTrial, classType, existingClasses, manualName]);
+
+  // Auto-update smart course title/description
+  useEffect(() => {
+    if (!courseManualTitle) {
+      setCourseTitle(generateCourseTitle(courseKind, courseSubject, courseBatch));
+      setCourseDesc(generateCourseDescription(courseKind, courseSubject, courseBatch));
+    }
+  }, [courseKind, courseSubject, courseBatch, courseManualTitle]);
 
   useEffect(() => {
     if (mode === 'class' && !code && canCreateClass) {
@@ -59,10 +126,18 @@ export function QuickCreateClassSheet({
           if (nextCode) setCode(nextCode);
         })
         .catch(() => {
-          // Allow manual code entry if suggestion fails
+          // Allow manual entry if auto-code fails
         });
     }
   }, [mode, code, canCreateClass]);
+
+  const handleCourseSelectChange = (nextCourseId: string) => {
+    setCourseId(nextCourseId);
+    const chosen = courses.find((c) => c.id === nextCourseId);
+    if (chosen && chosen.price > 0 && !isTrial) {
+      setTuitionText(formatMoneyInput(chosen.price));
+    }
+  };
 
   const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +146,7 @@ export function QuickCreateClassSheet({
       setError('Vui lòng nhập tên khóa học.');
       return;
     }
-    const price = parseMoneyInput(coursePriceText);
+    const price = courseKind === 'TRIAL' ? 0 : parseMoneyInput(coursePriceText);
     setSaving(true);
     try {
       const created = await bffApi.createCourse({
@@ -82,8 +157,10 @@ export function QuickCreateClassSheet({
       });
       onCourseCreated(created);
       setCourseId(created.id);
-      setCourseTitle('');
-      setCourseDesc('');
+      if (price > 0) setTuitionText(formatMoneyInput(price));
+      setSubjectCode(courseSubject);
+      setBatch(courseBatch);
+      setCourseManualTitle(false);
       if (canCreateClass) {
         setMode('class');
       } else {
@@ -137,6 +214,7 @@ export function QuickCreateClassSheet({
         sourceClassId:
           classType === 'RECORDING' && recordingMode === 'MIRROR' ? sourceClassId || null : null,
         courseId: courseId || null,
+        molySubjectCode: subjectCode || null,
         startDate: startDate ? `${startDate}T00:00:00Z` : null,
         endDate: endDate ? `${endDate}T00:00:00Z` : null,
         status: 'Active',
@@ -156,7 +234,7 @@ export function QuickCreateClassSheet({
         <div className="sheet__handle" aria-hidden="true" />
         <div className="header-row">
           <h2 className="page-title" style={{ fontSize: 19 }}>
-            {mode === 'class' ? 'Tạo lớp nhanh' : 'Tạo khóa học mới'}
+            {mode === 'class' ? 'Tạo lớp thông minh' : 'Tạo khóa học thông minh'}
           </h2>
           <button type="button" className="text-link-btn" onClick={onClose}>
             Đóng
@@ -196,23 +274,83 @@ export function QuickCreateClassSheet({
 
         {mode === 'course' ? (
           <form onSubmit={handleSaveCourse} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="row-2">
+              <label className="field">
+                <span className="field__label">Loại khóa</span>
+                <select
+                  className="field__select"
+                  value={courseKind}
+                  onChange={(e) => {
+                    setCourseKind(e.target.value as 'LIVE' | 'RECORD' | 'TRIAL' | 'COMBO');
+                    setCourseManualTitle(false);
+                  }}
+                >
+                  <option value="LIVE">Khóa Live</option>
+                  <option value="RECORD">Khóa Record</option>
+                  <option value="TRIAL">Khóa Học thử</option>
+                  <option value="COMBO">Combo trọn gói</option>
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">Môn học</span>
+                <select
+                  className="field__select"
+                  value={courseSubject}
+                  onChange={(e) => {
+                    setCourseSubject(e.target.value);
+                    setCourseManualTitle(false);
+                  }}
+                >
+                  {CLASS_SUBJECT_OPTIONS.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="row-2">
+              <label className="field">
+                <span className="field__label">Đợt tự động (Tháng/Năm)</span>
+                <select
+                  className="field__select"
+                  value={courseBatch}
+                  onChange={(e) => {
+                    setCourseBatch(e.target.value);
+                    setCourseManualTitle(false);
+                  }}
+                >
+                  {batchOptions.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">Giá niêm yết (VNĐ)</span>
+                <input
+                  className="field__input"
+                  inputMode="numeric"
+                  disabled={courseKind === 'TRIAL'}
+                  value={courseKind === 'TRIAL' ? '0' : coursePriceText}
+                  onChange={(e) => setCoursePriceText(formatMoneyInput(parseMoneyInput(e.target.value)))}
+                />
+              </label>
+            </div>
+
             <label className="field">
-              <span className="field__label">Tên khóa học *</span>
+              <span className="field__label">Tên khóa học (tự gợi ý) *</span>
               <input
                 className="field__input"
                 value={courseTitle}
-                onChange={(e) => setCourseTitle(e.target.value)}
+                onChange={(e) => {
+                  setCourseTitle(e.target.value);
+                  setCourseManualTitle(true);
+                }}
                 placeholder="Nhập tên khóa học"
                 required
-              />
-            </label>
-            <label className="field">
-              <span className="field__label">Giá khóa niêm yết (VNĐ)</span>
-              <input
-                className="field__input"
-                inputMode="numeric"
-                value={coursePriceText}
-                onChange={(e) => setCoursePriceText(formatMoneyInput(parseMoneyInput(e.target.value)))}
               />
             </label>
             <label className="field">
@@ -220,7 +358,10 @@ export function QuickCreateClassSheet({
               <textarea
                 className="field__textarea"
                 value={courseDesc}
-                onChange={(e) => setCourseDesc(e.target.value)}
+                onChange={(e) => {
+                  setCourseDesc(e.target.value);
+                  setCourseManualTitle(true);
+                }}
                 placeholder="Ghi chú ngắn về chương trình"
               />
             </label>
@@ -230,12 +371,49 @@ export function QuickCreateClassSheet({
           </form>
         ) : (
           <form onSubmit={handleSaveClass} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="row-2">
+              <label className="field">
+                <span className="field__label">Môn học *</span>
+                <select
+                  className="field__select"
+                  value={subjectCode}
+                  onChange={(e) => {
+                    setSubjectCode(e.target.value);
+                    setManualName(false);
+                  }}
+                >
+                  {CLASS_SUBJECT_OPTIONS.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">Đợt tuyển sinh (tự động) *</span>
+                <select
+                  className="field__select"
+                  value={batch}
+                  onChange={(e) => {
+                    setBatch(e.target.value);
+                    setManualName(false);
+                  }}
+                >
+                  {batchOptions.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
             <label className="field">
               <span className="field__label">Khóa học</span>
               <select
                 className="field__select"
                 value={courseId}
-                onChange={(e) => setCourseId(e.target.value)}
+                onChange={(e) => handleCourseSelectChange(e.target.value)}
               >
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -245,44 +423,14 @@ export function QuickCreateClassSheet({
               </select>
             </label>
 
-            <div className="row-2">
-              <label className="field">
-                <span className="field__label">Mã lớp *</span>
-                <input
-                  className="field__input"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  placeholder="Nhập mã lớp"
-                  required
-                />
-              </label>
-              <label className="field">
-                <span className="field__label">Đợt / Kỳ thi (Batch)</span>
-                <input
-                  className="field__input"
-                  value={batch}
-                  onChange={(e) => setBatch(e.target.value)}
-                  placeholder="Nhập đợt tuyển sinh"
-                />
-              </label>
-            </div>
-
-            <label className="field">
-              <span className="field__label">Tên lớp *</span>
-              <input
-                className="field__input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Nhập tên lớp"
-                required
-              />
-            </label>
-
             <div className="chip-row">
               <button
                 type="button"
                 className={`chip chip--sm ${classType === 'LIVE' ? 'chip--active' : ''}`}
-                onClick={() => setClassType('LIVE')}
+                onClick={() => {
+                  setClassType('LIVE');
+                  setManualName(false);
+                }}
               >
                 LIVE
               </button>
@@ -292,6 +440,7 @@ export function QuickCreateClassSheet({
                 onClick={() => {
                   setClassType('RECORDING');
                   setIsTrial(false);
+                  setManualName(false);
                 }}
               >
                 RECORDING
@@ -300,7 +449,10 @@ export function QuickCreateClassSheet({
                 <button
                   type="button"
                   className={`chip chip--sm ${isTrial ? 'chip--preset-active' : ''}`}
-                  onClick={() => setIsTrial((v) => !v)}
+                  onClick={() => {
+                    setIsTrial((v) => !v);
+                    setManualName(false);
+                  }}
                 >
                   {isTrial ? '✓ Lớp học thử (0 ₫)' : 'Lớp học thử (0 ₫)'}
                 </button>
@@ -347,6 +499,16 @@ export function QuickCreateClassSheet({
 
             <div className="row-2">
               <label className="field">
+                <span className="field__label">Mã lớp (tự sinh) *</span>
+                <input
+                  className="field__input"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="CSCA-2026-xx"
+                  required
+                />
+              </label>
+              <label className="field">
                 <span className="field__label">Học phí lớp (VNĐ)</span>
                 <input
                   className="field__input"
@@ -356,16 +518,43 @@ export function QuickCreateClassSheet({
                   onChange={(e) => setTuitionText(formatMoneyInput(parseMoneyInput(e.target.value)))}
                 />
               </label>
-              <label className="field">
-                <span className="field__label">Lịch học</span>
-                <input
-                  className="field__input"
-                  value={schedule}
-                  onChange={(e) => setSchedule(e.target.value)}
-                  placeholder="Nhập lịch học"
-                />
-              </label>
             </div>
+
+            <label className="field">
+              <div className="header-row">
+                <span className="field__label">Tên lớp (tự sinh theo môn &amp; đợt) *</span>
+                {manualName && (
+                  <button
+                    type="button"
+                    className="text-link-btn"
+                    style={{ padding: 0, fontSize: 12 }}
+                    onClick={() => setManualName(false)}
+                  >
+                    Tự điền lại
+                  </button>
+                )}
+              </div>
+              <input
+                className="field__input"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setManualName(true);
+                }}
+                placeholder="Nhập tên lớp"
+                required
+              />
+            </label>
+
+            <label className="field">
+              <span className="field__label">Mô tả lịch học</span>
+              <input
+                className="field__input"
+                value={schedule}
+                onChange={(e) => setSchedule(e.target.value)}
+                placeholder="VD: T3, T5 (19:30 - 21:30)"
+              />
+            </label>
 
             <div className="row-2">
               <label className="field">
@@ -389,7 +578,7 @@ export function QuickCreateClassSheet({
             </div>
 
             <button type="submit" className="btn btn--primary btn--full" disabled={saving}>
-              {saving ? 'Đang tạo lớp...' : 'Tạo lớp & quay lại ghi danh'}
+              {saving ? 'Đang tạo lớp...' : 'Tạo lớp học'}
             </button>
           </form>
         )}

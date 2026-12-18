@@ -1,8 +1,9 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OfflineBanner } from './components/OfflineBanner';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { AccountPage } from './pages/AccountPage';
 import { ClassDetailPage } from './pages/ClassDetailPage';
 import { ClassesPage } from './pages/ClassesPage';
@@ -20,6 +21,8 @@ const PayrollPage = lazy(() => import('./pages/PayrollPage'));
 const PayrollPeriodDetailPage = lazy(() => import('./pages/PayrollPeriodDetailPage'));
 const OperationsPage = lazy(() => import('./pages/OperationsPage'));
 const SystemSyncPage = lazy(() => import('./pages/SystemSyncPage'));
+const CrmMobilePage = lazy(() => import('./pages/CrmMobilePage'));
+const SelfServicePage = lazy(() => import('./pages/SelfServicePage'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -31,11 +34,48 @@ const queryClient = new QueryClient({
 });
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, serverStatusError, isMaintenance, retrySessionCheck } = useAuth();
   if (isLoading) {
     return (
       <main className="page-content empty-state" style={{ justifyContent: 'center', minHeight: '100dvh' }}>
-        Đang kiểm tra phiên đăng nhập...
+        Đang kết nối máy chủ &amp; kiểm tra phiên đăng nhập...
+      </main>
+    );
+  }
+  if (!user && serverStatusError) {
+    return (
+      <main
+        className="login-screen"
+        style={{ justifyContent: 'center', minHeight: '100dvh', padding: 20 }}
+      >
+        <section className="card" style={{ padding: 20, gap: 14, maxWidth: 420, margin: '0 auto' }} role="alert">
+          <div>
+            <div className="eyebrow">{isMaintenance ? 'BẢO TRÌ HỆ THỐNG' : 'ĐÁNH THỨC MÁY CHỦ'}</div>
+            <h1 className="page-title" style={{ marginTop: 4, fontSize: 20 }}>
+              {isMaintenance ? 'Hệ thống đang bảo trì' : 'Máy chủ đang khởi động lại'}
+            </h1>
+            <p className="page-subtitle" style={{ marginTop: 6 }}>
+              {serverStatusError}
+            </p>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>
+              Phiên đăng nhập của bạn vẫn được giữ an toàn.
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn--primary btn--full"
+              onClick={() => void retrySessionCheck()}
+            >
+              Thử kết nối lại
+            </button>
+            {!isMaintenance && (
+              <Link to="/login" className="btn btn--secondary btn--full" style={{ textAlign: 'center' }}>
+                Đến trang đăng nhập
+              </Link>
+            )}
+          </div>
+        </section>
       </main>
     );
   }
@@ -205,6 +245,34 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/crm"
+          element={
+            <ProtectedRoute>
+              <Suspense
+                fallback={
+                  <main className="page-content empty-state">Đang tải CRM khách tiềm năng...</main>
+                }
+              >
+                <CrmMobilePage />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/self-service"
+          element={
+            <ProtectedRoute>
+              <Suspense
+                fallback={
+                  <main className="page-content empty-state">Đang tải cổng nhân sự cá nhân...</main>
+                }
+              >
+                <SelfServicePage />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/account"
           element={
             <ProtectedRoute>
@@ -220,12 +288,14 @@ function AppRoutes() {
 
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
-      </AuthProvider>
-    </QueryClientProvider>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </AuthProvider>
+      </QueryClientProvider>
+    </ThemeProvider>
   );
 }

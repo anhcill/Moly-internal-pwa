@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ApiClientError, bffApi } from '../lib/apiClient';
+import { buildVietQrImageUrl } from '../lib/cscaCatalog';
 import {
   formatMoneyInput,
   formatVnd,
@@ -86,8 +87,51 @@ export function FinanceActionSheet({
   const [title, setTitle] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<'BankTransfer' | 'Cash'>('BankTransfer');
-  const [transferReference, setTransferReference] = useState<string>('');
+  const [transferReference, setTransferReference] = useState<string>(() =>
+    mode === 'payTeacher'
+      ? `MOLYPAY${Math.floor(100000 + Math.random() * 900000)}`
+      : '',
+  );
+  const [sePayCheckBusy, setSePayCheckBusy] = useState(false);
+  const [sePayMatchMessage, setSePayMatchMessage] = useState<string | null>(null);
   const [proofFile, setProofFile] = useState<File | null>(null);
+
+  const vietQrUrl = useMemo(() => {
+    if (mode !== 'payTeacher' || paymentMethod !== 'BankTransfer' || !teacher || amount <= 0) {
+      return null;
+    }
+    return buildVietQrImageUrl({
+      bankName: teacher.bankName,
+      accountNumber: teacher.bankAccountNumber,
+      accountHolder: teacher.bankAccountHolder || teacher.teacherName,
+      amount,
+      addInfo: transferReference.trim() || `TRA LUONG ${teacher.teacherName}`,
+    });
+  }, [mode, paymentMethod, teacher, amount, transferReference]);
+
+  const handleCheckSePayMatch = async () => {
+    if (!transferReference.trim() || sePayCheckBusy) return;
+    setSePayCheckBusy(true);
+    setSePayMatchMessage(null);
+    try {
+      const res = await bffApi.checkSePayOutgoingMatch(transferReference.trim(), amount);
+      if (!res) {
+        setSePayMatchMessage('Chưa kết nối được API kiểm tra SePay.');
+      } else if (res.matched && res.transaction) {
+        setSePayMatchMessage(
+          `✓ Đã khớp giao dịch SePay ${formatVnd(res.transaction.transferAmount)} (${res.transaction.gateway} · Ref ${res.transaction.referenceCode}).`,
+        );
+      } else {
+        setSePayMatchMessage(
+          res.webhookConfigured
+            ? 'Chưa nhận được biến động chuyển tiền khớp mã này từ SePay.'
+            : 'Webhook SePay chưa được cấu hình trên máy chủ.',
+        );
+      }
+    } finally {
+      setSePayCheckBusy(false);
+    }
+  };
   const [recurrence, setRecurrence] = useState<'None' | 'Monthly'>('None');
   const [confirmStep, setConfirmStep] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -445,6 +489,40 @@ export function FinanceActionSheet({
                     />
                   </label>
                 </div>
+
+                {vietQrUrl && teacher && (
+                  <div className="vietqr-box">
+                    <div style={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>
+                      Quét VietQR chuyển khoản ({teacher.bankName} · {teacher.bankAccountNumber})
+                    </div>
+                    <img src={vietQrUrl} alt={`Mã VietQR chuyển khoản cho ${teacher.teacherName}`} />
+                    <div style={{ fontSize: 11.5, color: '#526b7a', textAlign: 'center' }}>
+                      Nội dung CK: <strong>{transferReference}</strong> · Số tiền:{' '}
+                      <strong>{formatVnd(amount)}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--sm"
+                      disabled={!online || sePayCheckBusy}
+                      onClick={handleCheckSePayMatch}
+                    >
+                      {sePayCheckBusy ? 'Đang đối soát SePay...' : 'Kiểm tra khớp SePay tự động'}
+                    </button>
+                    {sePayMatchMessage && (
+                      <div
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 600,
+                          textAlign: 'center',
+                          color: sePayMatchMessage.startsWith('✓') ? '#13795b' : '#a65c11',
+                        }}
+                      >
+                        {sePayMatchMessage}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <label className="field">
                   <span className="field__label">Ảnh / PDF bill chuyển khoản (tùy chọn, ≤ 15 MB)</span>
                   <input

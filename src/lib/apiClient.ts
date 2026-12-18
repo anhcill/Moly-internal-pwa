@@ -1,19 +1,27 @@
+import { createApiWake } from './apiWake';
 import type {
   BiometricLoginOptionsDto,
   BiometricRegisterOptionsDto,
 } from './webauthn';
 import type {
+  AddCrmLeadActivityRequest,
+  AlertsScanResultDto,
   ApiResponse,
+  ApplyBankMatchRequest,
   AssignStaffRequest,
   AttendanceRecordDto,
   AttendanceSummaryDto,
+  BankReconciliationApplyResultDto,
+  BankReconciliationOverviewDto,
   CancelCscaLessonSessionRequest,
   CashAccountDto,
   ChangePasswordRequest,
+  ClassBreakEvenAnalysisDto,
   CompanyFinancialOverviewDto,
   CourseDto,
   CreateAttendanceRecordRequest,
   CreateCourseRequest,
+  CreateCrmLeadRequest,
   CreateCscaClassRequest,
   CreateCscaLessonSessionRequest,
   CreateCscaScheduleRequest,
@@ -26,8 +34,13 @@ import type {
   CreatePayrollWorkEntryRequest,
   CreatePlannedCashMovementRequest,
   CreateQuestionRequest,
+  CrmLeadActivityDto,
+  CrmLeadDetailDto,
+  CrmLeadDto,
+  CscaClassAttendanceReportDto,
   CscaClassDetailDto,
   CscaClassDto,
+  CscaClassroomDto,
   CscaLessonAttendanceDto,
   CscaLessonSessionDto,
   CscaScheduleDto,
@@ -48,14 +61,20 @@ import type {
   FinanceWorkspaceReportDto,
   ForgotPasswordRequest,
   GenerateCscaLessonSessionsRequest,
+  GrantMolyVipRequest,
+  GrantMolyVipResponseDto,
   InternalCustomerDto,
   InternalResourceDto,
   InterviewCustomerDto,
   InterviewFinancialSummaryDto,
   IssueTeacherAdvanceRequest,
+  LeaveRequestDto,
   LmsCourseMappingDto,
   LmsIntegrationOverviewDto,
   LmsOutboxItemDto,
+  MolyVipLiveStudentsResponseDto,
+  NotificationFeedDto,
+  OvertimeRequestDto,
   PaginatedResult,
   PayrollAdjustmentDto,
   PayrollCalculationResultDto,
@@ -65,16 +84,23 @@ import type {
   PayslipDto,
   PayTeacherRequest,
   PlannedCashMovementDto,
+  PnlStatementDto,
   QuestionDto,
   RecordStudentReceiptRequest,
   RecordStudentRefundRequest,
   ReturnTeacherAdvanceRequest,
+  SelfCreateLeaveRequestDto,
+  SelfCreateOvertimeRequestDto,
+  SelfProfileDto,
+  SelfUpdateBankDetailsRequest,
+  SePayOutgoingMatchResponseDto,
   StudentReceivableDto,
   SyncRunDto,
   TeacherCostWorkspaceDto,
   TeacherPaymentHistoryDto,
   TeacherPaymentProofDto,
   TeacherPayrollFullEditResultDto,
+  UpdateCrmLeadStageRequest,
   UpdateCscaClassRequest,
   UpdateCscaStaffRequest,
   UpdateEmployeeRequest,
@@ -92,25 +118,42 @@ export class ApiClientError extends Error {
   readonly status: number;
   readonly isNetworkError: boolean;
   readonly isTimeout: boolean;
+  readonly isMaintenance: boolean;
 
   constructor(
     message: string,
     status: number,
-    options?: { isNetworkError?: boolean; isTimeout?: boolean },
+    options?: { isNetworkError?: boolean; isTimeout?: boolean; isMaintenance?: boolean },
   ) {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
     this.isNetworkError = Boolean(options?.isNetworkError);
     this.isTimeout = Boolean(options?.isTimeout);
+    this.isMaintenance = Boolean(options?.isMaintenance);
   }
 }
+
+const apiWake = createApiWake((signal) => fetch('/bff/health/upstream', {
+  method: 'GET', cache: 'no-store', credentials: 'same-origin', signal,
+}));
 
 async function requestBff<T>(
   url: string,
   init: RequestInit = {},
   timeoutMs = 20_000,
 ): Promise<ApiResponse<T>> {
+  const needsApi = !['/bff/auth/logout', '/bff/auth/lock', '/bff/auth/biometric/status'].includes(url);
+  if (needsApi && !(await apiWake.ready())) {
+    const isMaintenance = apiWake.lastFailure() === 'maintenance';
+    throw new ApiClientError(
+      isMaintenance
+        ? 'Hệ thống đang bảo trì. Vui lòng thử lại sau.'
+        : 'Máy chủ đang khởi động lại hoặc tạm thời chưa sẵn sàng. Vui lòng thử lại sau vài giây.',
+      503,
+      { isMaintenance },
+    );
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -130,6 +173,7 @@ async function requestBff<T>(
       signal: controller.signal,
     });
 
+    if (needsApi) apiWake.record(res.status);
     const payload = (await res.json().catch(() => null)) as ApiResponse<T> | null;
 
     if (!res.ok) {
@@ -166,6 +210,7 @@ async function requestBff<T>(
     if (err instanceof ApiClientError) {
       throw err;
     }
+    if (needsApi) apiWake.record(0);
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiClientError(
         'Hết thời gian chờ phản hồi từ máy chủ. Hãy kiểm tra lại danh sách trước khi gửi lại.',
@@ -181,6 +226,28 @@ async function requestBff<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+function isGracefulApiUnavailable(err: unknown, allowForbidden = false): boolean {
+  if (!(err instanceof ApiClientError)) return false;
+  if (err.isNetworkError || err.status === 404 || err.status === 502) return true;
+  if (allowForbidden && err.status === 403) return true;
+  return false;
+}
+
+function normalizeMutationError(err: unknown, fallbackMessage: string): never {
+  if (err instanceof ApiClientError) {
+    if (err.status === 404) {
+      throw new ApiClientError(
+        'API chưa sẵn sàng trên máy chủ hiện tại (404). Vui lòng thử lại sau.',
+        404,
+      );
+    }
+    throw err;
+  }
+  throw new ApiClientError(err instanceof Error ? err.message : fallbackMessage, 0, {
+    isNetworkError: true,
+  });
 }
 
 export interface BiometricStatusDto {
@@ -294,24 +361,44 @@ export const bffApi = {
     search?: string;
     batch?: string;
     status?: string;
+    pageIndex?: number;
     pageSize?: number;
   }): Promise<PaginatedResult<CscaClassDto>> {
     const qs = new URLSearchParams();
     if (params?.search?.trim()) qs.set('search', params.search.trim());
     if (params?.batch?.trim()) qs.set('batch', params.batch.trim());
     if (params?.status?.trim()) qs.set('status', params.status.trim());
-    qs.set('pageIndex', '1');
+    qs.set('pageIndex', String(params?.pageIndex ?? 1));
     qs.set('pageSize', String(params?.pageSize ?? 100));
     const res = await requestBff<PaginatedResult<CscaClassDto>>(`/bff/csca/classes?${qs.toString()}`);
     return (
       res.data ?? {
         items: [],
-        pageIndex: 1,
+        pageIndex: params?.pageIndex ?? 1,
         pageSize: params?.pageSize ?? 100,
         totalCount: 0,
         totalPages: 0,
       }
     );
+  },
+
+  async getAllClasses(params?: {
+    search?: string;
+    batch?: string;
+    status?: string;
+  }): Promise<PaginatedResult<CscaClassDto>> {
+    const first = await bffApi.getClasses({ ...params, pageIndex: 1, pageSize: 100 });
+    const allItems = [...first.items];
+    const totalPages = Math.min(first.totalPages || 1, 10);
+    for (let page = 2; page <= totalPages; page += 1) {
+      const next = await bffApi.getClasses({ ...params, pageIndex: page, pageSize: 100 });
+      allItems.push(...next.items);
+    }
+    return {
+      ...first,
+      items: allItems,
+      totalCount: Math.max(first.totalCount, allItems.length),
+    };
   },
 
   async getNextClassCode(): Promise<string> {
@@ -1418,5 +1505,519 @@ export const bffApi = {
       res.message ||
       'Yêu cầu cấp lại mật khẩu đã được gửi đến Quản trị viên Tổng công ty.'
     );
+  },
+
+  // ── Day 5–8 Parity: Notifications (/api/v1/notifications) ──
+
+  async getNotifications(params?: {
+    unreadOnly?: boolean;
+    category?: string;
+    limit?: number;
+  }): Promise<NotificationFeedDto> {
+    const qs = new URLSearchParams();
+    if (params?.unreadOnly) qs.set('unreadOnly', 'true');
+    if (params?.category?.trim()) qs.set('category', params.category.trim());
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    try {
+      const res = await requestBff<NotificationFeedDto>(`/bff/notifications${suffix}`);
+      return res.data ?? { unreadCount: 0, items: [] };
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return { unreadCount: 0, items: [] };
+      }
+      throw err;
+    }
+  },
+
+  async markNotificationRead(id: string): Promise<boolean> {
+    try {
+      const res = await requestBff<boolean>(`/bff/notifications/${id}/read`, {
+        method: 'POST',
+      });
+      return Boolean(res.data ?? true);
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return false;
+      }
+      normalizeMutationError(err, 'Không thể đánh dấu đã đọc thông báo.');
+    }
+  },
+
+  async markAllNotificationsRead(): Promise<number> {
+    try {
+      const res = await requestBff<number>('/bff/notifications/read-all', {
+        method: 'POST',
+      });
+      return res.data ?? 0;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return 0;
+      }
+      normalizeMutationError(err, 'Không thể đánh dấu đã đọc tất cả thông báo.');
+    }
+  },
+
+  async scanOperationalAlerts(): Promise<AlertsScanResultDto | null> {
+    try {
+      const res = await requestBff<AlertsScanResultDto>('/bff/notifications/scan', {
+        method: 'POST',
+      });
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return null;
+      }
+      normalizeMutationError(err, 'Không thể quét nhắc việc tự động.');
+    }
+  },
+
+  // ── Day 5–8 Parity: CRM Leads (/api/v1/crm/leads) ──
+
+  async getCrmLeads(params?: {
+    businessSegment?: string;
+    stage?: string;
+    followUpTodayOnly?: boolean;
+    search?: string;
+    pageIndex?: number;
+    pageSize?: number;
+  }): Promise<PaginatedResult<CrmLeadDto>> {
+    const pageIndex = params?.pageIndex ?? 1;
+    const pageSize = params?.pageSize ?? 80;
+    const qs = new URLSearchParams();
+    if (params?.businessSegment?.trim()) qs.set('businessSegment', params.businessSegment.trim());
+    if (params?.stage?.trim()) qs.set('stage', params.stage.trim());
+    if (params?.followUpTodayOnly) qs.set('followUpTodayOnly', 'true');
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    qs.set('pageIndex', String(pageIndex));
+    qs.set('pageSize', String(pageSize));
+    try {
+      const res = await requestBff<PaginatedResult<CrmLeadDto>>(`/bff/crm/leads?${qs.toString()}`);
+      return (
+        res.data ?? {
+          items: [],
+          pageIndex,
+          pageSize,
+          totalCount: 0,
+          totalPages: 0,
+        }
+      );
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return { items: [], pageIndex, pageSize, totalCount: 0, totalPages: 0 };
+      }
+      throw err;
+    }
+  },
+
+  async getCrmLeadById(id: string): Promise<CrmLeadDetailDto | null> {
+    try {
+      const res = await requestBff<CrmLeadDetailDto>(`/bff/crm/leads/${id}`);
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return null;
+      }
+      throw err;
+    }
+  },
+
+  async createCrmLead(payload: CreateCrmLeadRequest): Promise<CrmLeadDto> {
+    try {
+      const res = await requestBff<CrmLeadDto>('/bff/crm/leads', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Tạo khách tiềm năng thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Tạo khách tiềm năng thất bại.');
+    }
+  },
+
+  async addCrmLeadActivity(
+    id: string,
+    payload: AddCrmLeadActivityRequest,
+  ): Promise<CrmLeadActivityDto> {
+    try {
+      const res = await requestBff<CrmLeadActivityDto>(`/bff/crm/leads/${id}/activities`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Ghi lịch sử chăm sóc thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Ghi lịch sử chăm sóc thất bại.');
+    }
+  },
+
+  async updateCrmLeadStage(
+    id: string,
+    payload: UpdateCrmLeadStageRequest,
+  ): Promise<CrmLeadDto> {
+    try {
+      const res = await requestBff<CrmLeadDto>(`/bff/crm/leads/${id}/stage`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Chuyển giai đoạn Lead thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Chuyển giai đoạn Lead thất bại.');
+    }
+  },
+
+  // ── Day 5–8 Parity: Employee Self-Service (/api/v1/me/...) ──
+
+  async getMyProfile(): Promise<SelfProfileDto | null> {
+    try {
+      const res = await requestBff<SelfProfileDto>('/bff/me/profile');
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return null;
+      }
+      throw err;
+    }
+  },
+
+  /**
+   * Calls GET /api/v1/me/payslips (returns full PayslipDto[] including OT, BHXH, PIT).
+   * Note: existing `getMyPayslips(pageIndex, pageSize)` remains intact for PayrollPage.
+   */
+  async getMySelfPayslips(): Promise<PayslipDto[]> {
+    try {
+      const res = await requestBff<PayslipDto[]>('/bff/me/payslips');
+      return res.data ?? [];
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return [];
+      }
+      throw err;
+    }
+  },
+
+  async getMyLeaveRequests(): Promise<LeaveRequestDto[]> {
+    try {
+      const res = await requestBff<LeaveRequestDto[]>('/bff/me/leave-requests');
+      return res.data ?? [];
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return [];
+      }
+      throw err;
+    }
+  },
+
+  async submitMyLeaveRequest(payload: SelfCreateLeaveRequestDto): Promise<LeaveRequestDto> {
+    try {
+      const res = await requestBff<LeaveRequestDto>('/bff/me/leave-requests', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Gửi đơn nghỉ phép thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Gửi đơn nghỉ phép thất bại.');
+    }
+  },
+
+  async getMyOvertimeRequests(): Promise<OvertimeRequestDto[]> {
+    try {
+      const res = await requestBff<OvertimeRequestDto[]>('/bff/me/overtime-requests');
+      return res.data ?? [];
+    } catch (err) {
+      if (isGracefulApiUnavailable(err)) {
+        return [];
+      }
+      throw err;
+    }
+  },
+
+  async submitMyOvertimeRequest(
+    payload: SelfCreateOvertimeRequestDto,
+  ): Promise<OvertimeRequestDto> {
+    try {
+      const res = await requestBff<OvertimeRequestDto>('/bff/me/overtime-requests', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Gửi đăng ký tăng ca thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Gửi đăng ký tăng ca thất bại.');
+    }
+  },
+
+  async updateMyBankDetails(payload: SelfUpdateBankDetailsRequest): Promise<SelfProfileDto> {
+    try {
+      const res = await requestBff<SelfProfileDto>('/bff/me/bank-details', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Cập nhật tài khoản ngân hàng thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Cập nhật tài khoản ngân hàng thất bại.');
+    }
+  },
+
+  // ── Day 5–8 Parity: Manager Quick Approvals (/api/v1/hr/...) ──
+
+  async getPendingLeaveRequests(): Promise<LeaveRequestDto[]> {
+    try {
+      const res = await requestBff<LeaveRequestDto[]>('/bff/hr/leave-requests?status=Pending');
+      return res.data ?? [];
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) {
+        return [];
+      }
+      throw err;
+    }
+  },
+
+  async approveLeaveRequest(id: string): Promise<LeaveRequestDto> {
+    try {
+      const res = await requestBff<LeaveRequestDto>(`/bff/hr/leave-requests/${id}/approve`, {
+        method: 'POST',
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Duyệt đơn nghỉ phép thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Duyệt đơn nghỉ phép thất bại.');
+    }
+  },
+
+  async rejectLeaveRequest(id: string, reason?: string | null): Promise<LeaveRequestDto> {
+    try {
+      const res = await requestBff<LeaveRequestDto>(`/bff/hr/leave-requests/${id}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason?.trim() || null }),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Từ chối đơn nghỉ phép thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Từ chối đơn nghỉ phép thất bại.');
+    }
+  },
+
+  async getPendingOvertimeRequests(): Promise<OvertimeRequestDto[]> {
+    try {
+      const res = await requestBff<OvertimeRequestDto[]>(
+        '/bff/hr/overtime-requests?status=Pending',
+      );
+      return res.data ?? [];
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) {
+        return [];
+      }
+      throw err;
+    }
+  },
+
+  async approveOvertimeRequest(id: string): Promise<OvertimeRequestDto> {
+    try {
+      const res = await requestBff<OvertimeRequestDto>(
+        `/bff/hr/overtime-requests/${id}/approve`,
+        { method: 'POST' },
+      );
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Duyệt đơn tăng ca thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Duyệt đơn tăng ca thất bại.');
+    }
+  },
+
+  async rejectOvertimeRequest(id: string, reason?: string | null): Promise<OvertimeRequestDto> {
+    try {
+      const res = await requestBff<OvertimeRequestDto>(
+        `/bff/hr/overtime-requests/${id}/reject`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ reason: reason?.trim() || null }),
+        },
+      );
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Từ chối đơn tăng ca thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Từ chối đơn tăng ca thất bại.');
+    }
+  },
+
+  // ── PWA Upgrade: Break-even, Attendance Report, Classrooms, Moly VIP, SePay Recon & P&L ──
+
+  async getClassBreakEven(
+    classId: string,
+    params?: { from?: string; to?: string },
+  ): Promise<ClassBreakEvenAnalysisDto | null> {
+    try {
+      const qs = new URLSearchParams();
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await requestBff<ClassBreakEvenAnalysisDto>(
+        `/bff/csca/classes/${classId}/break-even${suffix}`,
+      );
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) return null;
+      throw err;
+    }
+  },
+
+  async getClassAttendanceReport(
+    classId: string,
+    params?: { fromDate?: string; toDate?: string },
+  ): Promise<CscaClassAttendanceReportDto | null> {
+    try {
+      const qs = new URLSearchParams();
+      if (params?.fromDate) qs.set('fromDate', params.fromDate);
+      if (params?.toDate) qs.set('toDate', params.toDate);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await requestBff<CscaClassAttendanceReportDto>(
+        `/bff/csca/classes/${classId}/attendance-report${suffix}`,
+      );
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) return null;
+      throw err;
+    }
+  },
+
+  async getClassrooms(includeInactive = false): Promise<CscaClassroomDto[]> {
+    try {
+      const suffix = includeInactive ? '?includeInactive=true' : '';
+      const res = await requestBff<CscaClassroomDto[]>(`/bff/csca/classrooms${suffix}`);
+      return res.data ?? [];
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) return [];
+      throw err;
+    }
+  },
+
+  async getMolyVipLiveStudents(params?: {
+    search?: string;
+    classId?: string;
+    classType?: string;
+    paymentFilter?: string;
+    includeTrial?: boolean;
+  }): Promise<MolyVipLiveStudentsResponseDto | null> {
+    try {
+      const qs = new URLSearchParams();
+      if (params?.search?.trim()) qs.set('search', params.search.trim());
+      if (params?.classId) qs.set('classId', params.classId);
+      if (params?.classType) qs.set('classType', params.classType);
+      if (params?.paymentFilter) qs.set('paymentFilter', params.paymentFilter);
+      if (params?.includeTrial !== undefined) qs.set('includeTrial', String(params.includeTrial));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await requestBff<MolyVipLiveStudentsResponseDto>(
+        `/bff/csca/moly-vip/live-students${suffix}`,
+      );
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) return null;
+      throw err;
+    }
+  },
+
+  async grantMolyVip(payload: GrantMolyVipRequest): Promise<GrantMolyVipResponseDto> {
+    try {
+      const res = await requestBff<GrantMolyVipResponseDto>('/bff/csca/moly-vip/grant', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Cấp VIP Moly thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Cấp VIP Moly thất bại.');
+    }
+  },
+
+  async getBankReconciliation(limit = 100): Promise<BankReconciliationOverviewDto | null> {
+    try {
+      const res = await requestBff<BankReconciliationOverviewDto>(
+        `/bff/bank-reconciliation?limit=${limit}`,
+      );
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) return null;
+      throw err;
+    }
+  },
+
+  async applyBankMatch(
+    bankTransactionId: string,
+    payload: ApplyBankMatchRequest,
+  ): Promise<BankReconciliationApplyResultDto> {
+    try {
+      const res = await requestBff<BankReconciliationApplyResultDto>(
+        `/bff/bank-reconciliation/${bankTransactionId}/apply-match`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+      if (!res.data) {
+        throw new ApiClientError(res.message || 'Áp dụng đối soát sao kê thất bại.', 400);
+      }
+      return res.data;
+    } catch (err) {
+      normalizeMutationError(err, 'Áp dụng đối soát sao kê thất bại.');
+    }
+  },
+
+  async getPnlStatement(params?: { year?: number; month?: number }): Promise<PnlStatementDto | null> {
+    try {
+      const qs = new URLSearchParams();
+      if (params?.year) qs.set('year', String(params.year));
+      if (params?.month) qs.set('month', String(params.month));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await requestBff<PnlStatementDto>(`/bff/finance/pnl-statement${suffix}`);
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) return null;
+      throw err;
+    }
+  },
+
+  async checkSePayOutgoingMatch(
+    trackingCode: string,
+    expectedAmount?: number,
+  ): Promise<SePayOutgoingMatchResponseDto | null> {
+    try {
+      const qs = new URLSearchParams({ trackingCode });
+      if (expectedAmount && expectedAmount > 0) {
+        qs.set('expectedAmount', String(Math.round(expectedAmount)));
+      }
+      const res = await requestBff<SePayOutgoingMatchResponseDto>(
+        `/bff/finance/workspace/sepay-outgoing-match?${qs.toString()}`,
+      );
+      return res.data ?? null;
+    } catch (err) {
+      if (isGracefulApiUnavailable(err, true)) return null;
+      throw err;
+    }
   },
 };

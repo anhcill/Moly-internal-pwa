@@ -174,11 +174,11 @@ describe('FinancePage reports, ledger, and teacher payments', () => {
       </QueryClientProvider>,
     );
 
-    // 1. Report tab renders both Technology/Education and transparently labeled Fashion + Company Total
+    // 1. Report tab renders both Technology/Education and transparently labeled Fashion + Company Total (in donut + breakdown)
     await waitFor(() => {
-      expect(screen.getByText('Công nghệ & Giáo dục')).toBeInTheDocument();
+      expect(screen.getAllByText('Công nghệ & Giáo dục').length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.getByText('Thời trang')).toBeInTheDocument();
+    expect(screen.getAllByText('Thời trang').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Tổng toàn công ty \(gồm cả Thời trang\)/)).toBeInTheDocument();
 
     // 2. Switch to Giáo viên tab and pay teacher with 2-step confirmation + idempotencyKey

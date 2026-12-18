@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BottomNav } from '../components/BottomNav';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { ApiClientError, bffApi } from '../lib/apiClient';
 import {
   checkBiometricCapability,
@@ -14,6 +15,7 @@ import { PERMISSIONS } from '../types/api';
 export function AccountPage() {
   const { user, biometricStatus, refreshBiometricStatus, lockSession, logout, hasPermission } =
     useAuth();
+  const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const [loggingOut, setLoggingOut] = useState(false);
   const [locking, setLocking] = useState(false);
@@ -176,6 +178,30 @@ export function AccountPage() {
           <div className="kv-row">
             <span className="kv-row__label">Vai trò</span>
             <span className="kv-row__value">{user.roles.join(', ') || '—'}</span>
+          </div>
+        </section>
+
+        {/* DISPLAY THEME (LIGHT / DARK MODE) */}
+        <section className="card" style={{ gap: 10 }}>
+          <div className="card-heading">
+            <h2 className="card-title">Giao diện hiển thị</h2>
+            <span className="pill pill--soft">{theme === 'dark' ? 'Chế độ Tối' : 'Chế độ Sáng'}</span>
+          </div>
+          <div className="row-2">
+            <button
+              type="button"
+              className={`chip chip--tile ${theme === 'light' ? 'chip--active' : ''}`}
+              onClick={() => setTheme('light')}
+            >
+              ☀️ Giao diện Sáng
+            </button>
+            <button
+              type="button"
+              className={`chip chip--tile ${theme === 'dark' ? 'chip--active' : ''}`}
+              onClick={() => setTheme('dark')}
+            >
+              🌙 Giao diện Tối
+            </button>
           </div>
         </section>
 

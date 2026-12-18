@@ -310,6 +310,10 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         body: JSON.stringify({ refreshToken: session.refreshToken }),
       });
 
+      if (res.status >= 500 || res.status === 408 || res.status === 429) {
+        // A transient outage must not invalidate a rotating refresh cookie.
+        throw Object.assign(new Error('Máy chủ chưa sẵn sàng. Vui lòng thử lại.'), { statusCode: 503 });
+      }
       if (!res.ok) return null;
       const body = (await res.json()) as UpstreamLoginPayload;
       if (!body.success || !body.data?.accessToken || !body.data?.refreshToken) {
@@ -348,7 +352,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
   async function proxyAuthorized(
     req: FastifyRequest,
     reply: FastifyReply,
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     upstreamPath: string,
     body?: unknown,
   ) {
@@ -418,7 +422,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
     try {
       const res = await fetchImpl(`${config.apiInternalUrl}/health/ready`, {
         headers: { 'X-Correlation-Id': getCorrelationId(req) },
+        signal: AbortSignal.timeout(3800),
       });
+      if (res.headers.has('X-Maintenance-Mode')) {
+        return reply.header('X-Maintenance-Mode', '1').status(503).send({ success: false, status: 'maintenance' });
+      }
       const text = await res.text();
       return reply.status(res.ok ? 200 : 503).send({
         success: res.ok,
@@ -834,6 +842,9 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         body: JSON.stringify({ refreshToken: bio.refreshToken }),
       });
 
+      if (refreshRes.status >= 500 || refreshRes.status === 408 || refreshRes.status === 429) {
+        return reply.status(503).send({ success: false, message: 'Máy chủ chưa sẵn sàng. Vui lòng thử lại.' });
+      }
       const payload = (await refreshRes.json().catch(() => null)) as UpstreamLoginPayload | null;
       if (!refreshRes.ok || !payload?.success || !payload.data) {
         clearBiometricCookie(reply, config);
@@ -2055,6 +2066,284 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
       );
     },
   );
+
+  // ── Day 5–8 Parity: Notifications, CRM Leads, Employee Self-Service & Manager Quick Approvals ──
+
+  app.get('/bff/notifications', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'unreadOnly',
+      'category',
+      'limit',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/notifications${qs}`);
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/notifications/:id/read', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã thông báo không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'POST', `/api/v1/notifications/${req.params.id}/read`);
+  });
+
+  app.post('/bff/notifications/read-all', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/notifications/read-all'),
+  );
+
+  app.post('/bff/notifications/scan', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/notifications/scan'),
+  );
+
+  app.get('/bff/crm/leads', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'businessSegment',
+      'stage',
+      'source',
+      'assignedEmployeeId',
+      'followUpTodayOnly',
+      'search',
+      'pageIndex',
+      'pageSize',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/crm/leads${qs}`);
+  });
+
+  app.get<{ Params: { id: string } }>('/bff/crm/leads/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã Lead không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/crm/leads/${req.params.id}`);
+  });
+
+  app.post('/bff/crm/leads', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/crm/leads', req.body),
+  );
+
+  app.put<{ Params: { id: string } }>('/bff/crm/leads/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã Lead không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'PUT', `/api/v1/crm/leads/${req.params.id}`, req.body);
+  });
+
+  app.patch<{ Params: { id: string } }>('/bff/crm/leads/:id/stage', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã Lead không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'PATCH',
+      `/api/v1/crm/leads/${req.params.id}/stage`,
+      req.body,
+    );
+  });
+
+  app.delete<{ Params: { id: string } }>('/bff/crm/leads/:id', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã Lead không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'DELETE', `/api/v1/crm/leads/${req.params.id}`);
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/crm/leads/:id/activities', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã Lead không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/crm/leads/${req.params.id}/activities`,
+      req.body,
+    );
+  });
+
+  app.get('/bff/crm/analytics', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['businessSegment', 'year']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/crm/analytics${qs}`);
+  });
+
+  app.get('/bff/me/profile', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/me/profile'),
+  );
+
+  app.get('/bff/me/payslips', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/me/payslips'),
+  );
+
+  app.get('/bff/me/attendance', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['from', 'to']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/me/attendance${qs}`);
+  });
+
+  app.get('/bff/me/leave-requests', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/me/leave-requests'),
+  );
+
+  app.post('/bff/me/leave-requests', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/me/leave-requests', req.body),
+  );
+
+  app.get('/bff/me/overtime-requests', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/me/overtime-requests'),
+  );
+
+  app.post('/bff/me/overtime-requests', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/me/overtime-requests', req.body),
+  );
+
+  app.put('/bff/me/bank-details', async (req, reply) =>
+    proxyAuthorized(req, reply, 'PUT', '/api/v1/me/bank-details', req.body),
+  );
+
+  app.get('/bff/hr/leave-requests', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['status', 'employeeId']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/hr/leave-requests${qs}`);
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/hr/leave-requests/:id/approve', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã đơn nghỉ phép không hợp lệ.' });
+    }
+    return proxyAuthorized(req, reply, 'POST', `/api/v1/hr/leave-requests/${req.params.id}/approve`);
+  });
+
+  app.post<{ Params: { id: string } }>('/bff/hr/leave-requests/:id/reject', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã đơn nghỉ phép không hợp lệ.' });
+    }
+    return proxyAuthorized(
+      req,
+      reply,
+      'POST',
+      `/api/v1/hr/leave-requests/${req.params.id}/reject`,
+      req.body ?? {},
+    );
+  });
+
+  app.get('/bff/hr/overtime-requests', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['status', 'employeeId']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/hr/overtime-requests${qs}`);
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/bff/hr/overtime-requests/:id/approve',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã đơn tăng ca không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/hr/overtime-requests/${req.params.id}/approve`,
+      );
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/bff/hr/overtime-requests/:id/reject',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã đơn tăng ca không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/hr/overtime-requests/${req.params.id}/reject`,
+        req.body ?? {},
+      );
+    },
+  );
+
+  // ── PWA Upgrade: CSCA Break-Even, Attendance Report, Classrooms, Moly VIP, SePay Bank Recon & P&L ──
+  app.get<{ Params: { id: string } }>('/bff/csca/classes/:id/break-even', async (req, reply) => {
+    if (!UUID_REGEX.test(req.params.id)) {
+      return reply.status(400).send({ success: false, message: 'Mã lớp không hợp lệ.' });
+    }
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['from', 'to']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/csca/classes/${req.params.id}/break-even${qs}`);
+  });
+
+  app.get<{ Params: { id: string } }>(
+    '/bff/csca/classes/:id/attendance-report',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã lớp không hợp lệ.' });
+      }
+      const qs = buildQueryString(req.query as Record<string, unknown>, ['fromDate', 'toDate']);
+      return proxyAuthorized(
+        req,
+        reply,
+        'GET',
+        `/api/v1/csca/classes/${req.params.id}/attendance-report${qs}`,
+      );
+    },
+  );
+
+  app.get('/bff/csca/classrooms', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['includeInactive']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/csca/classrooms${qs}`);
+  });
+
+  app.get('/bff/csca/moly-vip/live-students', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'search',
+      'batch',
+      'classId',
+      'subjectCode',
+      'syncStatus',
+      'classType',
+      'paymentFilter',
+      'classLifecycle',
+      'includeTrial',
+      'includeEndedClasses',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/csca/moly-vip/live-students${qs}`);
+  });
+
+  app.post('/bff/csca/moly-vip/grant', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/csca/moly-vip/grant', req.body),
+  );
+
+  app.post('/bff/csca/moly-vip/revoke', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/csca/moly-vip/revoke', req.body),
+  );
+
+  app.get('/bff/bank-reconciliation', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['limit']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/bank-reconciliation${qs}`);
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/bff/bank-reconciliation/:id/apply-match',
+    async (req, reply) => {
+      if (!UUID_REGEX.test(req.params.id)) {
+        return reply.status(400).send({ success: false, message: 'Mã giao dịch ngân hàng không hợp lệ.' });
+      }
+      return proxyAuthorized(
+        req,
+        reply,
+        'POST',
+        `/api/v1/bank-reconciliation/${req.params.id}/apply-match`,
+        req.body,
+      );
+    },
+  );
+
+  app.get('/bff/finance/pnl-statement', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, ['year', 'month']);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/finance/pnl-statement${qs}`);
+  });
+
+  app.get('/bff/finance/workspace/sepay-outgoing-match', async (req, reply) => {
+    const qs = buildQueryString(req.query as Record<string, unknown>, [
+      'trackingCode',
+      'expectedAmount',
+    ]);
+    return proxyAuthorized(req, reply, 'GET', `/api/v1/finance/workspace/sepay-outgoing-match${qs}`);
+  });
 
   // ── Static SPA assets (production build) ──
   const currentDir = path.dirname(fileURLToPath(import.meta.url));

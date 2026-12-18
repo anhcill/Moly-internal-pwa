@@ -145,6 +145,37 @@ describe('Fastify BFF security, auth session, and CSCA proxy', () => {
     expect(enrollRes.json().data.studentCode).toBe('CSCA-099');
   });
 
+  it('preserves the session on a temporary upstream refresh failure and forwards maintenance', async () => {
+    const config = loadConfig({
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      API_INTERNAL_URL: 'http://internal-api.local',
+      ALLOWED_ORIGINS: 'http://localhost:5173',
+    });
+    const fetchImpl = vi.fn<FetchLike>(async (input) => {
+      if (String(input).endsWith('/health/ready')) {
+        return new Response(null, { status: 503, headers: { 'X-Maintenance-Mode': '1' } });
+      }
+      if (String(input).endsWith('/api/v1/auth/login')) {
+        return makeJsonResponse({ success: true, data: {
+          accessToken: 'expired', refreshToken: 'test', expiresAt: new Date(0).toISOString(),
+          user: { id: 'u1', username: 'test', permissions: [] },
+        } });
+      }
+      return makeJsonResponse({ success: false }, 502);
+    });
+    const app = await buildServer({ config, fetchImpl });
+    apps.push(app);
+    const headers = { origin: 'http://localhost:5173' };
+    const health = await app.inject({ method: 'GET', url: '/bff/health/upstream', headers });
+    expect(health.headers['x-maintenance-mode']).toBe('1');
+    const login = await app.inject({ method: 'POST', url: '/bff/auth/login', headers,
+      payload: { username: 'test', password: 'test' } });
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    const me = await app.inject({ method: 'GET', url: '/bff/auth/me', headers: { ...headers, cookie } });
+    expect(me.statusCode).toBe(503);
+    expect(me.headers['set-cookie']).toBeUndefined();
+  });
+
   it('deduplicates concurrent refresh-token rotations across multiple parallel requests', async () => {
     let refreshCalls = 0;
     const fetchMock = vi.fn<FetchLike>(async (input, init) => {
@@ -1027,5 +1058,84 @@ describe('Fastify BFF security, auth session, and CSCA proxy', () => {
     });
     expect(classRes.statusCode).toBe(200);
     expect(classRes.json().data.name).toBe('Toán CSCA Updated');
+  });
+
+  it('proxies PWA upgrade routes (break-even, attendance-report, classrooms, moly-vip, bank-reconciliation, pnl-statement, sepay-outgoing-match)', async () => {
+    const classId = '11111111-1111-1111-1111-111111111111';
+    const bankTxId = '22222222-2222-2222-2222-222222222222';
+    const origin = 'http://localhost:5173';
+    const seenPaths: string[] = [];
+
+    const fetchMock = vi.fn<FetchLike>(async (input) => {
+      const url = new URL(String(input));
+      seenPaths.push(`${url.pathname}${url.search}`);
+      if (url.pathname === '/api/v1/auth/login') {
+        return makeJsonResponse({
+          success: true,
+          data: {
+            accessToken: 'jwt-upgrade',
+            refreshToken: 'rt-upgrade',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            user: { id: 'u1', username: 'admin', fullName: 'Admin', permissions: [] },
+          },
+        });
+      }
+      return makeJsonResponse({ success: true, data: { ok: true, path: url.pathname } });
+    });
+
+    const config = loadConfig({
+      SESSION_SECRET: '0123456789abcdef0123456789abcdef',
+      API_INTERNAL_URL: 'http://internal-api.local',
+      ALLOWED_ORIGINS: origin,
+    });
+    const app = await buildServer({ config, fetchImpl: fetchMock });
+    apps.push(app);
+
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/bff/auth/login',
+      headers: { origin },
+      payload: { username: 'admin', password: 'secret' },
+    });
+    const cookie = String(loginRes.headers['set-cookie']).split(';')[0]!;
+
+    const checks: Array<{ method: 'GET' | 'POST'; url: string; payload?: unknown }> = [
+      { method: 'GET', url: `/bff/csca/classes/${classId}/break-even` },
+      { method: 'GET', url: `/bff/csca/classes/${classId}/attendance-report` },
+      { method: 'GET', url: '/bff/csca/classrooms' },
+      { method: 'GET', url: '/bff/csca/moly-vip/live-students?search=test%40moly.vn&classType=ALL' },
+      { method: 'POST', url: '/bff/csca/moly-vip/grant', payload: { targets: [] } },
+      { method: 'GET', url: '/bff/bank-reconciliation?limit=50' },
+      {
+        method: 'POST',
+        url: `/bff/bank-reconciliation/${bankTxId}/apply-match`,
+        payload: { targetEntityType: 'CscaClassStudent', targetEntityId: classId },
+      },
+      { method: 'GET', url: '/bff/finance/pnl-statement?year=2026&month=12' },
+      {
+        method: 'GET',
+        url: '/bff/finance/workspace/sepay-outgoing-match?trackingCode=MOLYPAY123&expectedAmount=1000000',
+      },
+    ];
+
+    for (const c of checks) {
+      const res = await app.inject({
+        method: c.method,
+        url: c.url,
+        headers: { origin, cookie },
+        payload: c.payload,
+      });
+      expect(res.statusCode).toBe(200);
+    }
+
+    expect(seenPaths).toContain(`/api/v1/csca/classes/${classId}/break-even`);
+    expect(seenPaths).toContain(`/api/v1/csca/classes/${classId}/attendance-report`);
+    expect(seenPaths).toContain('/api/v1/csca/classrooms');
+    expect(seenPaths).toContain('/api/v1/bank-reconciliation?limit=50');
+    expect(seenPaths).toContain(`/api/v1/bank-reconciliation/${bankTxId}/apply-match`);
+    expect(seenPaths).toContain('/api/v1/finance/pnl-statement?year=2026&month=12');
+    expect(seenPaths).toContain(
+      '/api/v1/finance/workspace/sepay-outgoing-match?trackingCode=MOLYPAY123&expectedAmount=1000000',
+    );
   });
 });

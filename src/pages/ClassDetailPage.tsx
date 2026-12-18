@@ -6,16 +6,22 @@ import { useOnlineStatus } from '../components/OfflineBanner';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { bffApi } from '../lib/apiClient';
+import {
+  buildBatchOptions,
+  CLASS_SUBJECT_OPTIONS,
+  getEffectiveSubjectCode,
+  getSubjectOption,
+  normalizeBatchLabel,
+} from '../lib/cscaCatalog';
 import { formatStaffRoleLabel, isMirrorRecordClass } from '../lib/staff';
 import {
-  formatBatchLabel,
   formatVnd,
   getClassCategory,
   getTodayDateInputValue,
 } from '../lib/tuition';
 import { PERMISSIONS, type CscaLessonSessionDto, type CscaStaffDto } from '../types/api';
 
-type ClassDetailTab = 'students' | 'sessions' | 'schedules';
+type ClassDetailTab = 'students' | 'sessions' | 'schedules' | 'attendance';
 
 const DAY_LABELS: Record<number, string> = {
   0: 'Chủ nhật',
@@ -66,8 +72,12 @@ export function ClassDetailPage() {
   const canManageClasses = hasPermission(PERMISSIONS.CscaClassesManage);
   const canManageStudents = hasPermission(PERMISSIONS.CscaStudentsManage);
   const canViewEmployees = hasPermission(PERMISSIONS.EmployeesView);
+  const canViewFinance = hasPermission(PERMISSIONS.FinanceReportsView);
 
   const [tab, setTab] = useState<ClassDetailTab>('students');
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentFilter, setStudentFilter] = useState<'all' | 'debt' | 'paid'>('all');
+  const [showBreakEven, setShowBreakEven] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
   const [staffSheetOpen, setStaffSheetOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState<CscaStaffDto | null>(null);
@@ -76,6 +86,7 @@ export function ClassDetailPage() {
   // Edit / Delete class state
   const [editClassOpen, setEditClassOpen] = useState(false);
   const [editName, setEditName] = useState('');
+  const [editSubject, setEditSubject] = useState('ALL');
   const [editBatch, setEditBatch] = useState('');
   const [editSchedule, setEditSchedule] = useState('');
   const [editTuition, setEditTuition] = useState('0');
@@ -95,6 +106,7 @@ export function ClassDetailPage() {
   const [dayOfWeek, setDayOfWeek] = useState(2);
   const [schedStart, setSchedStart] = useState('19:30');
   const [schedEnd, setSchedEnd] = useState('21:30');
+  const [schedClassroomId, setSchedClassroomId] = useState('');
   const [schedRoom, setSchedRoom] = useState('');
   const [schedUrl, setSchedUrl] = useState('');
 
@@ -141,16 +153,62 @@ export function ClassDetailPage() {
     staleTime: 30_000,
   });
 
+  const breakEvenQuery = useQuery({
+    queryKey: ['csca-class-break-even', classId],
+    queryFn: () => bffApi.getClassBreakEven(classId),
+    enabled: Boolean(classId && showBreakEven && canViewFinance),
+    staleTime: 30_000,
+  });
+
+  const attendanceReportQuery = useQuery({
+    queryKey: ['csca-class-attendance-report', classId],
+    queryFn: () => bffApi.getClassAttendanceReport(classId),
+    enabled: Boolean(classId && tab === 'attendance' && !isRecording),
+    staleTime: 20_000,
+  });
+
+  const classroomsQuery = useQuery({
+    queryKey: ['csca-classrooms'],
+    queryFn: () => bffApi.getClassrooms(),
+    enabled: Boolean(canManageClasses && sheetMode === 'addSchedule'),
+    staleTime: 60_000,
+  });
+
   const detail = detailQuery.data;
   const sessions = sessionsQuery.data ?? [];
   const employees = employeesQuery.data?.items ?? [];
+  const classrooms = classroomsQuery.data ?? [];
   const mirrorRecord = detail ? isMirrorRecordClass(detail) : false;
+
+  const editBatchOptions = useMemo(
+    () => buildBatchOptions([detail?.batch], editBatch || detail?.batch),
+    [detail?.batch, editBatch],
+  );
+
+  const filteredClassStudents = useMemo(() => {
+    const list = detail?.students ?? [];
+    const term = studentSearch.trim().toLowerCase();
+    return list.filter((st) => {
+      if (studentFilter === 'debt' && (detail?.isTrial || st.debtAmount <= 0)) return false;
+      if (studentFilter === 'paid' && !detail?.isTrial && st.debtAmount > 0) return false;
+      if (!term) return true;
+      return (
+        st.studentName.toLowerCase().includes(term) ||
+        (st.studentCode?.toLowerCase().includes(term) ?? false) ||
+        (st.phoneNumber?.toLowerCase().includes(term) ?? false) ||
+        (st.email?.toLowerCase().includes(term) ?? false)
+      );
+    });
+  }, [detail?.students, detail?.isTrial, studentSearch, studentFilter]);
 
   const refreshAll = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['csca-class-detail', classId] }),
       queryClient.invalidateQueries({ queryKey: ['csca-class-sessions', classId] }),
+      queryClient.invalidateQueries({ queryKey: ['csca-class-break-even', classId] }),
+      queryClient.invalidateQueries({ queryKey: ['csca-class-attendance-report', classId] }),
       queryClient.invalidateQueries({ queryKey: ['csca-classes'] }),
+      queryClient.invalidateQueries({ queryKey: ['csca-classes-all'] }),
     ]);
   };
 
@@ -178,7 +236,8 @@ export function ClassDetailPage() {
   const openEditClass = () => {
     if (!detail) return;
     setEditName(detail.name);
-    setEditBatch(detail.batch ?? '');
+    setEditSubject(getEffectiveSubjectCode(detail));
+    setEditBatch(normalizeBatchLabel(detail.batch) || detail.batch || '');
     setEditSchedule(detail.schedule ?? '');
     setEditTuition(String(detail.tuitionFee ?? 0));
     setEditStartDate(detail.startDate ? detail.startDate.slice(0, 10) : '');
@@ -212,6 +271,7 @@ export function ClassDetailPage() {
         classType: detail.classType ?? null,
         recordingContentMode: detail.recordingContentMode ?? null,
         sourceClassId: detail.sourceClassId ?? null,
+        molySubjectCode: editSubject || null,
       });
       setEditClassOpen(false);
       await refreshAll();
@@ -253,6 +313,7 @@ export function ClassDetailPage() {
         dayOfWeek,
         startTime: `${schedStart}:00`,
         endTime: `${schedEnd}:00`,
+        classroomId: schedClassroomId || null,
         room: schedRoom.trim() || null,
         meetingUrl: schedUrl.trim() || null,
       });
@@ -415,7 +476,8 @@ export function ClassDetailPage() {
   }
 
   const cat = getClassCategory(detail);
-  const batchText = formatBatchLabel(detail.batch);
+  const batchText = normalizeBatchLabel(detail.batch);
+  const subjectOpt = getSubjectOption(getEffectiveSubjectCode(detail));
 
   return (
     <>
@@ -460,13 +522,25 @@ export function ClassDetailPage() {
           </div>
         )}
 
-        {/* CLASS SUMMARY CARD */}
+        {/* CLASS SUMMARY & FINANCIAL BREAK-EVEN CARD */}
         <section className="card">
           <div className="kv-card">
             <div className="kv-row">
-              <span className="kv-row__label">Khóa học</span>
-              <span className="kv-row__value">{detail.courseTitle || '—'}</span>
+              <span className="kv-row__label">Môn học · Khóa học</span>
+              <span className="kv-row__value" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="subject-dot" style={{ backgroundColor: subjectOpt.accentHex }} />
+                {subjectOpt.label}
+                {detail.courseTitle ? ` · ${detail.courseTitle}` : ''}
+              </span>
             </div>
+            {(detail.startDate || detail.endDate) && (
+              <div className="kv-row">
+                <span className="kv-row__label">Thời gian khóa</span>
+                <span className="kv-row__value">
+                  {formatDateVi(detail.startDate)} → {formatDateVi(detail.endDate)}
+                </span>
+              </div>
+            )}
             <div className="kv-row">
               <span className="kv-row__label">Học phí niêm yết</span>
               <span className="kv-row__value">
@@ -476,10 +550,18 @@ export function ClassDetailPage() {
             {!detail.isTrial && (
               <>
                 <div className="kv-row">
+                  <span className="kv-row__label">Sĩ số đã đóng đủ</span>
+                  <span className="kv-row__value">
+                    {detail.financialSummary.paidStudents} / {detail.financialSummary.totalStudents} học viên
+                  </span>
+                </div>
+                <div className="kv-row">
                   <span className="kv-row__label">Đã thu / Dự kiến</span>
                   <span className="kv-row__value">
-                    {formatVnd(detail.financialSummary.actualRevenue)} /{' '}
-                    {formatVnd(detail.financialSummary.expectedRevenue)}
+                    <span style={{ color: 'var(--moly-success)' }}>
+                      {formatVnd(detail.financialSummary.actualRevenue)}
+                    </span>{' '}
+                    / {formatVnd(detail.financialSummary.expectedRevenue)}
                   </span>
                 </div>
                 <div className="kv-row">
@@ -496,6 +578,36 @@ export function ClassDetailPage() {
                     {formatVnd(detail.financialSummary.debtAmount)}
                   </span>
                 </div>
+                {canViewFinance && (
+                  <>
+                    <div className="kv-row">
+                      <span className="kv-row__label">Chi phí GV (thực tế / dự kiến)</span>
+                      <span className="kv-row__value">
+                        {formatVnd(detail.financialSummary.totalStaffExpense)} /{' '}
+                        {formatVnd(detail.financialSummary.projectedStaffExpense)}
+                      </span>
+                    </div>
+                    <div className="kv-row">
+                      <span className="kv-row__label" style={{ fontWeight: 700 }}>
+                        Lợi nhuận ròng lớp
+                      </span>
+                      <span
+                        className="kv-row__value"
+                        style={{
+                          color:
+                            detail.financialSummary.netProfit >= 0
+                              ? 'var(--moly-success)'
+                              : 'var(--moly-danger)',
+                        }}
+                      >
+                        {formatVnd(detail.financialSummary.netProfit)}
+                        {detail.financialSummary.profitMarginPercent != null
+                          ? ` (${detail.financialSummary.profitMarginPercent.toFixed(1)}%)`
+                          : ''}
+                      </span>
+                    </div>
+                  </>
+                )}
               </>
             )}
             {detail.staff.length > 0 && (
@@ -521,6 +633,72 @@ export function ClassDetailPage() {
               </div>
             )}
           </div>
+
+          {canViewFinance && !detail.isTrial && (
+            <div>
+              <button
+                type="button"
+                className="text-link-btn"
+                style={{ padding: '2px 0', fontSize: 13 }}
+                onClick={() => setShowBreakEven((v) => !v)}
+              >
+                {showBreakEven
+                  ? 'Ẩn phân tích hòa vốn (Break-Even) ▲'
+                  : 'Xem phân tích hòa vốn & hiệu quả lớp ▼'}
+              </button>
+
+              {showBreakEven && (
+                <div className="kv-card" style={{ marginTop: 8 }}>
+                  {breakEvenQuery.isLoading ? (
+                    <div className="student-card__meta">Đang tính điểm hòa vốn...</div>
+                  ) : !breakEvenQuery.data ? (
+                    <div className="student-card__meta">
+                      Chưa đủ dữ liệu chi phí để phân tích hòa vốn lớp này.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="kv-row">
+                        <span className="kv-row__label">Sĩ số hòa vốn</span>
+                        <span className="kv-row__value">
+                          {breakEvenQuery.data.breakEvenStudents != null
+                            ? `${Math.ceil(breakEvenQuery.data.breakEvenStudents)} học viên`
+                            : 'Chưa xác định'}
+                          {breakEvenQuery.data.studentsAboveBreakEven != null
+                            ? breakEvenQuery.data.studentsAboveBreakEven >= 0
+                              ? ` (vượt +${breakEvenQuery.data.studentsAboveBreakEven} HV)`
+                              : ` (thiếu ${Math.abs(breakEvenQuery.data.studentsAboveBreakEven)} HV)`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="kv-row">
+                        <span className="kv-row__label">Tiến độ buổi dạy</span>
+                        <span className="kv-row__value">
+                          {breakEvenQuery.data.completedSessionsCount}/
+                          {breakEvenQuery.data.totalSessionsCount} buổi (
+                          {breakEvenQuery.data.completedHours}h / {breakEvenQuery.data.plannedHours}h)
+                        </span>
+                      </div>
+                      <div className="kv-row">
+                        <span className="kv-row__label">Lợi nhuận thực / dự kiến</span>
+                        <span
+                          className="kv-row__value"
+                          style={{
+                            color:
+                              breakEvenQuery.data.actualProfit >= 0
+                                ? 'var(--moly-success)'
+                                : 'var(--moly-danger)',
+                          }}
+                        >
+                          {formatVnd(breakEvenQuery.data.actualProfit)} /{' '}
+                          {formatVnd(breakEvenQuery.data.projectedProfit)}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 8 }}>
             {canManageStudents && (
@@ -589,7 +767,7 @@ export function ClassDetailPage() {
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 6,
-                    background: '#fafdff',
+                    background: 'var(--moly-card-subtle)',
                   }}
                 >
                   <div className="header-row">
@@ -660,7 +838,7 @@ export function ClassDetailPage() {
 
         {/* SUB-TABS */}
         {!isRecording ? (
-          <div className="segmented-tabs" role="tablist" aria-label="Mục chi tiết lớp">
+          <div className="segmented-tabs segmented-tabs--4" role="tablist" aria-label="Mục chi tiết lớp">
             <button
               type="button"
               role="tab"
@@ -684,6 +862,15 @@ export function ClassDetailPage() {
             <button
               type="button"
               role="tab"
+              aria-selected={tab === 'attendance'}
+              className={`segmented-tabs__item ${tab === 'attendance' ? 'segmented-tabs__item--active' : ''}`}
+              onClick={() => setTab('attendance')}
+            >
+              <span>Chuyên cần</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={tab === 'schedules'}
               className={`segmented-tabs__item ${tab === 'schedules' ? 'segmented-tabs__item--active' : ''}`}
               onClick={() => setTab('schedules')}
@@ -698,13 +885,57 @@ export function ClassDetailPage() {
           </div>
         )}
 
-        {/* TAB 1: STUDENTS */}
+        {/* TAB 1: STUDENTS WITH SEARCH & QUICK DEBT FILTER */}
         {(tab === 'students' || isRecording) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {detail.students.length === 0 ? (
-              <div className="card empty-state">Lớp này chưa có học viên nào.</div>
+            {detail.students.length > 0 && (
+              <>
+                <div className="search-box">
+                  <input
+                    type="search"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Tìm học viên trong lớp theo tên, mã, SĐT..."
+                    aria-label="Tìm học viên trong lớp"
+                  />
+                </div>
+                {!detail.isTrial && (
+                  <div className="chip-row">
+                    {(
+                      [
+                        { key: 'all', label: `Tất cả (${detail.students.length})` },
+                        {
+                          key: 'debt',
+                          label: `Còn nợ (${detail.students.filter((s) => s.debtAmount > 0).length})`,
+                        },
+                        {
+                          key: 'paid',
+                          label: `Đã đóng đủ (${detail.students.filter((s) => s.debtAmount <= 0).length})`,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.key}
+                        type="button"
+                        className={`chip chip--sm ${studentFilter === f.key ? 'chip--active' : ''}`}
+                        onClick={() => setStudentFilter(f.key)}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {filteredClassStudents.length === 0 ? (
+              <div className="card empty-state">
+                {detail.students.length === 0
+                  ? 'Lớp này chưa có học viên nào.'
+                  : 'Không có học viên nào khớp bộ lọc.'}
+              </div>
             ) : (
-              detail.students.map((st) => (
+              filteredClassStudents.map((st) => (
                 <button
                   key={st.id}
                   type="button"
@@ -725,12 +956,24 @@ export function ClassDetailPage() {
                   }
                 >
                   <div className="student-card__top">
-                    <span className="student-card__name">{st.studentName}</span>
+                    <span className="student-card__name">
+                      {st.studentName}
+                      {st.studentCode ? (
+                        <span className="student-card__meta" style={{ marginLeft: 6 }}>
+                          {st.studentCode}
+                        </span>
+                      ) : null}
+                    </span>
                     <StatusBadge status={st.paymentStatus} isTrial={detail.isTrial} />
                   </div>
                   <div className="student-card__bottom">
                     <span className="student-card__meta">
-                      {[st.phoneNumber, st.email].filter(Boolean).join(' · ') || 'Chưa có liên hệ'}
+                      {[
+                        st.phoneNumber,
+                        st.discountAmount > 0 ? `Giảm ${formatVnd(st.discountAmount)}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || st.email || 'Chưa có liên hệ'}
                     </span>
                     <span
                       className="student-card__money"
@@ -750,6 +993,77 @@ export function ClassDetailPage() {
                   </div>
                 </button>
               ))
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: CLASS ATTENDANCE REPORT (SYNCED FROM WEB CSCA) */}
+        {!isRecording && tab === 'attendance' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {attendanceReportQuery.isLoading ? (
+              <div className="skeleton-box" style={{ height: 100 }} />
+            ) : !attendanceReportQuery.data ? (
+              <div className="card empty-state">
+                Chưa có báo cáo điểm danh tổng hợp cho lớp này.
+              </div>
+            ) : (
+              <>
+                <section className="metric-grid">
+                  <div className="metric-card">
+                    <span className="metric-card__label">Tỷ lệ chuyên cần</span>
+                    <span className="metric-card__value" style={{ color: 'var(--moly-success)' }}>
+                      {attendanceReportQuery.data.attendanceRatePercent.toFixed(1)}%
+                    </span>
+                    <span className="metric-card__sub">
+                      {attendanceReportQuery.data.totalSessions} buổi đã điểm danh
+                    </span>
+                  </div>
+                  <div className="metric-card">
+                    <span className="metric-card__label">Có mặt / Muộn</span>
+                    <span className="metric-card__value">
+                      {attendanceReportQuery.data.presentCount} / {attendanceReportQuery.data.lateCount}
+                    </span>
+                    <span className="metric-card__sub">
+                      Vắng: {attendanceReportQuery.data.absentCount} · Phép:{' '}
+                      {attendanceReportQuery.data.excusedCount}
+                    </span>
+                  </div>
+                </section>
+
+                <section className="card">
+                  <h2 className="card-title">
+                    Chuyên cần theo học viên ({attendanceReportQuery.data.students.length})
+                  </h2>
+                  {attendanceReportQuery.data.students.length === 0 ? (
+                    <div className="student-card__meta">Chưa có lượt điểm danh nào.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {attendanceReportQuery.data.students.map((st) => (
+                        <div key={st.studentId} className="kv-card" style={{ gap: 5 }}>
+                          <div className="student-card__top">
+                            <span style={{ fontWeight: 700, fontSize: 13.5 }}>{st.studentName}</span>
+                            <span
+                              className={`pill ${
+                                st.attendanceRatePercent >= 80
+                                  ? 'pill--success'
+                                  : st.attendanceRatePercent >= 60
+                                    ? 'pill--warning'
+                                    : 'pill--danger'
+                              }`}
+                            >
+                              {st.attendanceRatePercent.toFixed(0)}%
+                            </span>
+                          </div>
+                          <div className="student-card__meta">
+                            Có mặt {st.presentCount} · Muộn {st.lateCount} · Vắng {st.absentCount} ·
+                            Phép {st.excusedCount} ({st.totalRecords} buổi)
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </>
             )}
           </div>
         )}
@@ -958,6 +1272,24 @@ export function ClassDetailPage() {
                     />
                   </label>
                 </div>
+                {classrooms.length > 0 && (
+                  <label className="field">
+                    <span className="field__label">Chọn phòng học (danh mục)</span>
+                    <select
+                      className="field__select"
+                      value={schedClassroomId}
+                      onChange={(e) => setSchedClassroomId(e.target.value)}
+                    >
+                      <option value="">-- Không chọn (Online / tự nhập) --</option>
+                      {classrooms.map((rm) => (
+                        <option key={rm.id} value={rm.id}>
+                          {rm.code} · {rm.name}
+                          {rm.capacity ? ` (${rm.capacity} chỗ)` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="field">
                   <span className="field__label">Phòng / Ghi chú</span>
                   <input
@@ -1176,14 +1508,35 @@ export function ClassDetailPage() {
                   onChange={(e) => setEditName(e.target.value)}
                 />
               </label>
+              <label className="field">
+                <span className="field__label">Môn học</span>
+                <select
+                  className="field__select"
+                  value={editSubject}
+                  onChange={(e) => setEditSubject(e.target.value)}
+                >
+                  {CLASS_SUBJECT_OPTIONS.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div className="row-2">
                 <label className="field">
-                  <span className="field__label">Đợt (Batch)</span>
-                  <input
-                    className="field__input"
+                  <span className="field__label">Đợt tuyển sinh (Tháng/Năm)</span>
+                  <select
+                    className="field__select"
                     value={editBatch}
                     onChange={(e) => setEditBatch(e.target.value)}
-                  />
+                  >
+                    <option value="">-- Chưa gán đợt --</option>
+                    {editBatchOptions.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label className="field">
                   <span className="field__label">Trạng thái</span>
