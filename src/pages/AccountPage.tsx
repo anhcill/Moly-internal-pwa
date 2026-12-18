@@ -28,6 +28,9 @@ export function AccountPage() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPw, setShowCurrentPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [pwBusy, setPwBusy] = useState(false);
   const [pwMessage, setPwMessage] = useState<{ type: 'success' | 'danger'; text: string } | null>(
     null,
@@ -97,6 +100,16 @@ export function AccountPage() {
     }
   };
 
+  const pwRules = {
+    length: newPassword.length >= 12,
+    upper: /[A-Z]/.test(newPassword),
+    lower: /[a-z]/.test(newPassword),
+    digit: /\d/.test(newPassword),
+    special: /[^A-Za-z0-9]/.test(newPassword),
+    noSpace: newPassword.length > 0 && newPassword === newPassword.trim(),
+    match: newPassword.length > 0 && newPassword === confirmPassword,
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwMessage(null);
@@ -104,8 +117,26 @@ export function AccountPage() {
       setPwMessage({ type: 'danger', text: 'Vui lòng nhập mật khẩu hiện tại và mật khẩu mới.' });
       return;
     }
-    if (newPassword.length < 6) {
-      setPwMessage({ type: 'danger', text: 'Mật khẩu mới cần ít nhất 6 ký tự.' });
+    if (!pwRules.length) {
+      setPwMessage({ type: 'danger', text: 'Mật khẩu mới phải có ít nhất 12 ký tự.' });
+      return;
+    }
+    if (!pwRules.noSpace) {
+      setPwMessage({
+        type: 'danger',
+        text: 'Mật khẩu mới không được có khoảng trắng ở đầu hoặc cuối.',
+      });
+      return;
+    }
+    if (!pwRules.upper || !pwRules.lower || !pwRules.digit || !pwRules.special) {
+      setPwMessage({
+        type: 'danger',
+        text: 'Mật khẩu mới cần có đủ chữ HOA, chữ thường, chữ số và ký tự đặc biệt.',
+      });
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPwMessage({ type: 'danger', text: 'Mật khẩu mới phải khác mật khẩu hiện tại.' });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -353,37 +384,101 @@ export function AccountPage() {
             >
               <label className="field">
                 <span className="field__label">Mật khẩu hiện tại *</span>
-                <input
-                  type="password"
-                  className="field__input"
-                  autoComplete="current-password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type={showCurrentPw ? 'text' : 'password'}
+                    className="field__input"
+                    style={{ flex: 1 }}
+                    autoComplete="current-password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--neutral btn--sm"
+                    onClick={() => setShowCurrentPw((v) => !v)}
+                  >
+                    {showCurrentPw ? 'Ẩn' : 'Hiện'}
+                  </button>
+                </div>
               </label>
               <label className="field">
-                <span className="field__label">Mật khẩu mới *</span>
-                <input
-                  type="password"
-                  className="field__input"
-                  autoComplete="new-password"
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
+                <span className="field__label">Mật khẩu mới (tối thiểu 12 ký tự) *</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type={showNewPw ? 'text' : 'password'}
+                    className="field__input"
+                    style={{ flex: 1 }}
+                    autoComplete="new-password"
+                    required
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--neutral btn--sm"
+                    onClick={() => setShowNewPw((v) => !v)}
+                  >
+                    {showNewPw ? 'Ẩn' : 'Hiện'}
+                  </button>
+                </div>
               </label>
               <label className="field">
                 <span className="field__label">Nhập lại mật khẩu mới *</span>
-                <input
-                  type="password"
-                  className="field__input"
-                  autoComplete="new-password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type={showConfirmPw ? 'text' : 'password'}
+                    className="field__input"
+                    style={{ flex: 1 }}
+                    autoComplete="new-password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--neutral btn--sm"
+                    onClick={() => setShowConfirmPw((v) => !v)}
+                  >
+                    {showConfirmPw ? 'Ẩn' : 'Hiện'}
+                  </button>
+                </div>
               </label>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'var(--bg-subtle, rgba(148,163,184,0.1))',
+                  fontSize: 12,
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '4px 10px',
+                }}
+              >
+                <span style={{ color: pwRules.length ? '#10B981' : 'var(--text-muted)' }}>
+                  {pwRules.length ? '✓' : '○'} Tối thiểu 12 ký tự ({newPassword.length}/12)
+                </span>
+                <span style={{ color: pwRules.upper ? '#10B981' : 'var(--text-muted)' }}>
+                  {pwRules.upper ? '✓' : '○'} Chữ HOA (A–Z)
+                </span>
+                <span style={{ color: pwRules.lower ? '#10B981' : 'var(--text-muted)' }}>
+                  {pwRules.lower ? '✓' : '○'} Chữ thường (a–z)
+                </span>
+                <span style={{ color: pwRules.digit ? '#10B981' : 'var(--text-muted)' }}>
+                  {pwRules.digit ? '✓' : '○'} Chữ số (0–9)
+                </span>
+                <span style={{ color: pwRules.special ? '#10B981' : 'var(--text-muted)' }}>
+                  {pwRules.special ? '✓' : '○'} Ký tự đặc biệt (@#$%...)
+                </span>
+                <span style={{ color: pwRules.match ? '#10B981' : 'var(--text-muted)' }}>
+                  {pwRules.match ? '✓' : '○'} Khớp xác nhận mật khẩu
+                </span>
+              </div>
+              <p className="student-card__meta" style={{ margin: 0 }}>
+                Sau khi đổi mật khẩu, phiên hiện tại trên thiết bị này sẽ được làm mới tự động và
+                các thiết bị đăng nhập cũ khác sẽ bị đăng xuất.
+              </p>
               <button type="submit" className="btn btn--primary btn--full" disabled={pwBusy}>
                 {pwBusy ? 'Đang cập nhật...' : 'Xác nhận đổi mật khẩu'}
               </button>

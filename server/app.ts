@@ -1619,9 +1619,102 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
   );
 
   // ── Auth Change Password & Forgot Password ──
-  app.post('/bff/auth/change-password', async (req, reply) =>
-    proxyAuthorized(req, reply, 'POST', '/api/v1/auth/change-password', req.body),
-  );
+  app.post('/bff/auth/change-password', async (req, reply) => {
+    const correlationId = getCorrelationId(req);
+    const resolved = await resolveAccessToken(req, reply, correlationId, false);
+    if (!resolved) {
+      return reply.status(401).send({
+        success: false,
+        message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      });
+    }
+
+    const execute = (accessToken: string) =>
+      fetchImpl(`${config.apiInternalUrl}/api/v1/auth/change-password`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Correlation-Id': correlationId,
+        },
+        body: JSON.stringify(req.body ?? {}),
+      });
+
+    try {
+      let activeSession = resolved;
+      let upstreamRes = await execute(activeSession.accessToken);
+      if (upstreamRes.status === 401) {
+        const retried = await resolveAccessToken(req, reply, correlationId, true);
+        if (!retried) {
+          return reply.status(401).send({
+            success: false,
+            message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+          });
+        }
+        activeSession = retried;
+        upstreamRes = await execute(activeSession.accessToken);
+      }
+
+      const text = await upstreamRes.text();
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        return reply.status(upstreamRes.status).send({
+          success: upstreamRes.ok,
+          message: text || `Lỗi máy chủ (${upstreamRes.status})`,
+        });
+      }
+
+      if (!upstreamRes.ok) {
+        return reply.status(upstreamRes.status).send(payload);
+      }
+
+      // If API returned a freshly rotated LoginResponse, update BFF session & biometric cookies
+      // without ever exposing raw tokens to the browser.
+      const dataObj =
+        payload.data && typeof payload.data === 'object'
+          ? (payload.data as {
+              accessToken?: string;
+              refreshToken?: string;
+              expiresAt?: string;
+            })
+          : null;
+      if (dataObj?.accessToken && dataObj?.refreshToken) {
+        const expiresAt =
+          typeof dataObj.expiresAt === 'string' && dataObj.expiresAt.trim()
+            ? dataObj.expiresAt
+            : new Date(Date.now() + 14 * 60_000).toISOString();
+        tokenStore.setAccessToken(activeSession.sid, dataObj.accessToken, expiresAt);
+        setSessionCookie(req, reply, config, activeSession.sid, dataObj.refreshToken);
+
+        const existingBio = readBiometricCookie(req, config);
+        if (existingBio && existingBio.sid === activeSession.sid) {
+          setBiometricCookie(req, reply, config, {
+            ...existingBio,
+            refreshToken: dataObj.refreshToken,
+          });
+        }
+      }
+
+      const message =
+        typeof payload.message === 'string' && payload.message.trim()
+          ? payload.message
+          : 'Đổi mật khẩu thành công. Phiên hiện tại đã được làm mới an toàn, các thiết bị khác đã bị đăng xuất.';
+
+      return reply.status(200).send({
+        success: true,
+        data: 'ok',
+        message,
+      });
+    } catch {
+      return reply.status(502).send({
+        success: false,
+        message: 'Không thể kết nối tới InternalManagement API. Vui lòng kiểm tra mạng hoặc thử lại.',
+      });
+    }
+  });
 
   app.post('/bff/auth/forgot-password', async (req, reply) => {
     const correlationId = getCorrelationId(req);

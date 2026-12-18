@@ -855,7 +855,16 @@ describe('Fastify BFF security, auth session, and CSCA proxy', () => {
         return makeJsonResponse({ success: true, data: { id: outboxId, status: 'Pending' } });
       }
       if (url.endsWith('/api/v1/auth/change-password') && init?.method === 'POST') {
-        return makeJsonResponse({ success: true, data: 'ok', message: 'Đổi mật khẩu thành công.' });
+        return makeJsonResponse({
+          success: true,
+          data: {
+            accessToken: 'jwt-ops-rotated',
+            refreshToken: 'rt-ops-rotated',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            user: { id: 'u-ops', username: 'ops', fullName: 'Ops Admin' },
+          },
+          message: 'Đổi mật khẩu thành công.',
+        });
       }
       return makeJsonResponse({ success: false }, 404);
     });
@@ -911,14 +920,20 @@ describe('Fastify BFF security, auth session, and CSCA proxy', () => {
     expect(okOutbox.statusCode).toBe(200);
     expect(okOutbox.json().data.status).toBe('Pending');
 
-    // Change password forwarded
+    // Change password forwarded, rotates BFF cookie, and never exposes raw tokens to browser
     const pwRes = await app.inject({
       method: 'POST',
       url: '/bff/auth/change-password',
       headers: { origin, cookie },
-      payload: { currentPassword: 'old', newPassword: 'new-password-123' },
+      payload: { currentPassword: 'old', newPassword: 'NewPassword@2026' },
     });
     expect(pwRes.statusCode).toBe(200);
+    const pwJson = pwRes.json();
+    expect(pwJson.success).toBe(true);
+    expect(pwJson.data).toBe('ok');
+    expect(JSON.stringify(pwJson)).not.toContain('jwt-ops-rotated');
+    expect(JSON.stringify(pwJson)).not.toContain('rt-ops-rotated');
+    expect(pwRes.headers['set-cookie']).toBeDefined();
   });
 
   it('forwards raw multipart proof upload, teacher payroll edit, class update, and public forgot-password safely', async () => {
