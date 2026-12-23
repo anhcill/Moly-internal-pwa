@@ -1,3 +1,4 @@
+import { CashForecastPanel } from '../components/CashForecastPanel';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -135,7 +136,8 @@ export function HomePage() {
     const recordCount = activeClasses.filter((c) => getClassCategory(c) === 'recording').length;
     const trialCount = activeClasses.filter((c) => getClassCategory(c) === 'trial').length;
 
-    const nowMs = Date.now();
+    const todayVN = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const nowMs = Date.parse(todayVN + 'T00:00:00+07:00');
     let overdueCount = 0;
     const prioritizedDebts = [...debtEnrollments]
       .sort((a, b) => {
@@ -210,6 +212,7 @@ export function HomePage() {
         queryClient.invalidateQueries({ queryKey: ['csca-classes-all'] }),
         queryClient.invalidateQueries({ queryKey: ['finance-workspace-year'] }),
         queryClient.invalidateQueries({ queryKey: ['finance-overview-home-month'] }),
+        queryClient.invalidateQueries({ queryKey: ['cash-forecast'] }),
         queryClient.invalidateQueries({ queryKey: ['finance-receivables'] }),
         queryClient.invalidateQueries({ queryKey: ['notifications-home'] }),
       ]);
@@ -237,8 +240,6 @@ export function HomePage() {
 
   const monthIncome = financeMonthOverviewQuery.data?.companyTotal.totalIncome ?? 0;
   const monthExpense = financeMonthOverviewQuery.data?.companyTotal.totalExpense ?? 0;
-  const monthNet = financeMonthOverviewQuery.data?.companyTotal.netCashFlow ?? 0;
-  const currentCash = financeWorkspaceQuery.data?.currentCash ?? 0;
   const teacherPayable = financeWorkspaceQuery.data?.teacherPayable ?? 0;
   const studentDebtDisplay = financeWorkspaceQuery.data?.studentDebt ?? metrics.totalDebt;
 
@@ -288,75 +289,27 @@ export function HomePage() {
           </div>
         )}
 
-        {/* HERO MONEY GLANCE CARD */}
-        {canViewFinance && (
-          <section className="hero-money-card" aria-label="Tổng quan tài chính nhanh">
-            <div className="header-row">
-              <div>
-                <div className="hero-money-card__label">Quỹ tiền hiện tại · {monthRange.label}</div>
-                <div className="hero-money-card__balance">
-                  {financeWorkspaceQuery.isLoading ? 'Đang tải...' : formatVnd(currentCash)}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn--sm"
-                style={{ background: 'rgba(255,255,255,0.18)', color: '#ffffff' }}
-                onClick={() => navigate('/finance')}
-              >
-                Chi tiết tiền →
-              </button>
+        {canViewFinance && <>
+          <CashForecastPanel />
+          <section className="card">
+            <div className="fc-between">
+              <h2 className="card-title">{monthRange.label} · Hoạt động</h2>
+              <button className="text-link-btn" onClick={() => navigate('/finance')}>Tài chính →</button>
             </div>
-
-            <div className="hero-money-grid">
-              <button
-                type="button"
-                className="hero-money-stat"
-                onClick={() => navigate('/finance', { state: { initialTab: 'ledger' } })}
-              >
-                <span className="hero-money-stat__label">Thực thu tháng</span>
-                <span className="hero-money-stat__val" style={{ color: '#5eead4' }}>
-                  +{formatVnd(monthIncome)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="hero-money-stat"
-                onClick={() => navigate('/finance', { state: { initialTab: 'ledger' } })}
-              >
-                <span className="hero-money-stat__label">Thực chi tháng</span>
-                <span className="hero-money-stat__val" style={{ color: '#fcd34d' }}>
-                  −{formatVnd(monthExpense)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="hero-money-stat"
-                onClick={() => navigate('/finance', { state: { initialTab: 'receivables' } })}
-              >
-                <span className="hero-money-stat__label">Công nợ học viên</span>
-                <span className="hero-money-stat__val" style={{ color: '#fde68a' }}>
-                  {formatVnd(studentDebtDisplay)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="hero-money-stat"
-                onClick={() => navigate('/finance', { state: { initialTab: 'teachers' } })}
-              >
-                <span className="hero-money-stat__label">
-                  Ròng {monthNet >= 0 ? 'dương' : 'âm'} · Công GV
-                </span>
-                <span className="hero-money-stat__val">
-                  {formatVnd(teacherPayable)}
-                </span>
-              </button>
+            <div className="metric-grid">
+              {([
+                ['Thực thu', financeMonthOverviewQuery.data && monthIncome, 'ledger'],
+                ['Thực chi', financeMonthOverviewQuery.data && monthExpense, 'ledger'],
+                ['Nợ học phí', (financeWorkspaceQuery.data || studentsQuery.data) && studentDebtDisplay, 'receivables'],
+                ['Công giáo viên', financeWorkspaceQuery.data && teacherPayable, 'teachers'],
+              ] as const).map(([label, value, initialTab]) =>
+                <button className="metric-card" key={label} onClick={() => navigate('/finance', { state: { initialTab } })}>
+                  <span className="metric-card__label">{label}</span>
+                  <b>{value == null ? '—' : formatVnd(value)}</b>
+                </button>)}
             </div>
           </section>
-        )}
+        </>}
 
         {/* OPERATIONAL ALERTS BANNER */}
         {(notificationsQuery.data?.unreadCount ?? 0) > 0 && (

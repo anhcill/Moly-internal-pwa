@@ -7,6 +7,9 @@ import type {
   AddCrmLeadActivityRequest,
   AlertsScanResultDto,
   ApiResponse,
+  CashForecast,
+  ForecastRequest,
+  TuitionReview,
   ApplyBankMatchRequest,
   AssignStaffRequest,
   AttendanceRecordDto,
@@ -258,6 +261,29 @@ export interface BiometricStatusDto {
 }
 
 export const bffApi = {
+  async getForecast(input: ForecastRequest): Promise<CashForecast> {
+    const result = await requestBff<CashForecast>('/bff/dashboard/forecast', {
+      method: 'POST', body: JSON.stringify(input), cache: 'no-store',
+    });
+    if (!result.data || result.data.scope !== input.scope || result.data.days?.length !== 30)
+      throw new Error('Chưa tải được dự báo 30 ngày.');
+    return result.data;
+  },
+
+  async getTuitionReview(): Promise<TuitionReview> {
+    const result = await requestBff<TuitionReview>('/bff/finance/workspace/tuition-review', { cache: 'no-store' });
+    if (!result.data) throw new Error('Chưa tải được sổ học phí.');
+    return result.data;
+  },
+
+  async checkCash(kind: string, key: string): Promise<boolean> {
+    const result = await requestBff<{ recorded: boolean }>('/bff/finance/workspace/cash-check', {
+      method: 'POST', body: JSON.stringify({ kind, key }), cache: 'no-store',
+    });
+    if (typeof result.data?.recorded !== 'boolean') throw new Error('Chưa xác định được trạng thái phiếu.');
+    return result.data.recorded;
+  },
+
   async login(username: string, password: string): Promise<UserDto> {
     const res = await requestBff<{ user: UserDto; expiresAt: string }>('/bff/auth/login', {
       method: 'POST',

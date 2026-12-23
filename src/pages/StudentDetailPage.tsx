@@ -1,3 +1,4 @@
+import { TuitionSnapshot, useTuitionReview } from '../components/TuitionSnapshot';
 import { useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,12 +11,10 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { bffApi } from '../lib/apiClient';
 import {
-  buildUniqueStudentProfiles,
   formatVnd,
   resolveReceivableFinancialState,
 } from '../lib/tuition';
 import {
-  PaymentStatus,
   PERMISSIONS,
   type CscaStudentDirectoryDto,
   type StudentReceivableDto,
@@ -46,7 +45,6 @@ export function StudentDetailPage() {
 
   const canManageStudents = hasPermission(PERMISSIONS.CscaStudentsManage);
   const canViewFinance = hasPermission(PERMISSIONS.FinanceReportsView);
-  const canViewTx = hasPermission(PERMISSIONS.FinanceTransactionsView);
   const canManageFinance = hasPermission(PERMISSIONS.FinanceTransactionsManage);
   const canViewClasses = hasPermission(PERMISSIONS.CscaClassesView);
 
@@ -111,44 +109,17 @@ export function StudentDetailPage() {
     staleTime: 30_000,
   });
 
-  const studentTransactionsQuery = useQuery({
-    queryKey: ['student-tx-history', student?.id ?? ''],
-    queryFn: () => bffApi.getFinanceTransactions({ pageIndex: 1, pageSize: 100 }),
-    enabled: Boolean(student && canViewTx && !student.isTrial),
-    staleTime: 30_000,
-  });
-
-  const otherEnrollments = useMemo(() => {
-    if (!student) return [];
-    const profiles = buildUniqueStudentProfiles(directory);
-    const code = student.studentCode?.trim().toUpperCase();
-    const matched = profiles.find((p) =>
-      code ? p.studentCode.trim().toUpperCase() === code : p.representative.id === student.id,
-    );
-    if (!matched) return [];
-    return directory.filter(
-      (row) =>
-        row.id !== student.id &&
-        ((code && row.studentCode?.trim().toUpperCase() === code) ||
-          (matched.enrolledClassIds.includes(row.classId) &&
-            row.studentName === matched.studentName)),
-    );
-  }, [student, directory]);
-
-  const multiClassTotals = useMemo(() => {
-    if (!student || otherEnrollments.length === 0) return null;
-    const all = [student, ...otherEnrollments];
-    let payable = 0;
-    let paid = 0;
-    let debt = 0;
-    for (const row of all) {
-      if (row.isTrial || row.paymentStatus === PaymentStatus.Cancelled) continue;
-      payable += row.payableAmount;
-      paid += row.paidAmount;
-      debt += row.debtAmount;
-    }
-    return { classCount: all.length, payable, paid, debt };
-  }, [student, otherEnrollments]);
+  const review = useTuitionReview(Boolean(canViewFinance && student && !student.isTrial));
+  const linked = review.data?.enrollments.find(e => e.balance.studentId === student?.id);
+  const profile = linked ? review.data!.enrollments.filter(e => e.profileId === linked.profileId) : [];
+  const otherEnrollments = directory.filter(row => row.id !== student?.id &&
+    profile.some(e => e.balance.studentId === row.id));
+  const multiClassTotals = profile.length < 2 ? null : {
+    classCount: profile.length,
+    payable: profile.reduce((total, e) => total + e.balance.payableAmount, 0),
+    paid: profile.reduce((total, e) => total + e.balance.paidAmount, 0),
+    debt: profile.reduce((total, e) => total + e.balance.outstandingAmount, 0),
+  };
 
   const attendanceForStudent = useMemo(() => {
     if (!student || !attendanceReportQuery.data) return null;
@@ -164,21 +135,6 @@ export function StudentDetailPage() {
       molyVipQuery.data.students.find((s) => s.email.trim().toLowerCase() === emailLower) ?? null
     );
   }, [student?.email, molyVipQuery.data]);
-
-  const studentPaymentHistory = useMemo(() => {
-    if (!student || !studentTransactionsQuery.data?.items) return [];
-    const nameNeedle = student.studentName.trim().toLowerCase();
-    const codeNeedle = student.studentCode?.trim().toLowerCase() || '';
-    return studentTransactionsQuery.data.items
-      .filter((tx) => {
-        if (receivable && tx.referenceId === receivable.id) return true;
-        if (tx.referenceId === student.id) return true;
-        const hay = `${tx.description} ${tx.referenceTitle ?? ''}`.toLowerCase();
-        if (codeNeedle && hay.includes(codeNeedle)) return true;
-        return nameNeedle.length >= 4 && hay.includes(nameNeedle);
-      })
-      .slice(0, 10);
-  }, [student, receivable, studentTransactionsQuery.data?.items]);
 
   if (directoryQuery.isLoading && !student) {
     return (
@@ -291,7 +247,7 @@ export function StudentDetailPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['csca-students'] }),
       queryClient.invalidateQueries({ queryKey: ['finance-receivables'] }),
-      queryClient.invalidateQueries({ queryKey: ['student-tx-history'] }),
+      queryClient.invalidateQueries({ queryKey: ['tuition-review'] }),
       queryClient.invalidateQueries({ queryKey: ['csca-classes'] }),
       queryClient.invalidateQueries({ queryKey: ['csca-classes-all'] }),
     ]);
@@ -339,6 +295,7 @@ export function StudentDetailPage() {
       </header>
 
       <main className="page-content">
+        {canViewFinance && !student.isTrial && <TuitionSnapshot query={review} classId={student.classId} studentId={student.id} />}
         {feedbackBanner && (
           <div className="alert alert--success" role="status">
             <span>{feedbackBanner}</span>
@@ -714,38 +671,6 @@ export function StudentDetailPage() {
                 <span>Phép:</span>
                 <strong>{attendanceForStudent.excusedCount}</strong>
               </div>
-            </div>
-          </section>
-        )}
-
-        {/* CARD 6: DETAILED PAYMENT / RECEIPT HISTORY */}
-        {studentPaymentHistory.length > 0 && (
-          <section className="card">
-            <h2 className="card-title">
-              Lịch sử phiếu thu / hoàn ({studentPaymentHistory.length})
-            </h2>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {studentPaymentHistory.map((tx) => {
-                const isIncome = tx.transactionType === 'Income';
-                return (
-                  <div key={tx.id} className="kv-card" style={{ gap: 4 }}>
-                    <div className="student-card__top">
-                      <span style={{ fontWeight: 600, fontSize: 13 }}>{tx.description}</span>
-                      <span
-                        className="student-card__money"
-                        style={{ color: isIncome ? 'var(--moly-success)' : 'var(--moly-danger)' }}
-                      >
-                        {isIncome ? '+' : '−'}
-                        {formatVnd(tx.amount)}
-                      </span>
-                    </div>
-                    <div className="student-card__meta">
-                      {formatDate(tx.transactionDate)}
-                      {tx.cashAccountName ? ` · ${tx.cashAccountName}` : ''}
-                    </div>
-                  </div>
-                );
-              })}
             </div>
           </section>
         )}

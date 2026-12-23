@@ -444,9 +444,21 @@ describe('Fastify BFF security, auth session, and CSCA proxy', () => {
             accessToken: 'at-fin',
             refreshToken: 'rt-fin',
             expiresAt: new Date(Date.now() + 600_000).toISOString(),
-            user: { id: 'u1', username: 'finance', fullName: 'Finance', permissions: [] },
+            user: { id: 'u1', username: 'finance', fullName: 'Finance', permissions: [], roles: ['SuperAdmin'],
+              accessibleBusinessUnits: [{ id: receivableId, code: 'CSCA' }] },
           },
         });
+      }
+      if (url.endsWith('/api/v1/dashboard/forecast')) {
+        expect(init?.method).toBe('POST');
+        expect(new Headers(init?.headers).has('X-Business-Unit-ID')).toBe(false);
+        expect(JSON.parse(String(init?.body))).toEqual({ scope: 'company', threshold: 4000000 });
+        return makeJsonResponse({ success: true, data: { scope: 'company' } });
+      }
+      if (url.endsWith('/api/v1/finance/workspace/cash-check')) {
+        expect(new Headers(init?.headers).get('X-Business-Unit-ID')).toBe(receivableId);
+        expect(JSON.parse(String(init?.body)).key).toBe('rcpt-test-key');
+        return makeJsonResponse({ success: true, data: { recorded: true } });
       }
       if (url.endsWith('/api/v1/finance/workspace/receivables')) {
         return makeJsonResponse({ success: true, data: [{ id: receivableId, paidAmount: 1_000_000 }] });
@@ -480,6 +492,14 @@ describe('Fastify BFF security, auth session, and CSCA proxy', () => {
       payload: { username: 'finance', password: 'secret' },
     });
     const cookie = String(loginRes.headers['set-cookie']).split(';')[0]!;
+
+    const forecast = await app.inject({ method: 'POST', url: '/bff/dashboard/forecast',
+      headers: { origin, cookie }, payload: { scope: 'company', threshold: 4000000 } });
+    expect(forecast.json().data.scope).toBe('company');
+    expect(forecast.headers['cache-control']).toContain('no-store');
+    const check = await app.inject({ method: 'POST', url: '/bff/finance/workspace/cash-check',
+      headers: { origin, cookie }, payload: { kind: 'receipt', key: 'rcpt-test-key' } });
+    expect(check.json().data.recorded).toBe(true);
 
     // Invalid UUID rejected at BFF boundary
     const badUuid = await app.inject({

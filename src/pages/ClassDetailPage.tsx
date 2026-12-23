@@ -1,3 +1,4 @@
+import { TuitionSnapshot, useTuitionReview } from '../components/TuitionSnapshot';
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -175,6 +176,7 @@ export function ClassDetailPage() {
   });
 
   const detail = detailQuery.data;
+  const review = useTuitionReview(Boolean(canViewFinance && detail && !detail.isTrial));
   const sessions = sessionsQuery.data ?? [];
   const employees = employeesQuery.data?.items ?? [];
   const classrooms = classroomsQuery.data ?? [];
@@ -522,6 +524,7 @@ export function ClassDetailPage() {
           </div>
         )}
 
+        {canViewFinance && !detail.isTrial && <TuitionSnapshot query={review} classId={classId} />}
         {/* CLASS SUMMARY & FINANCIAL BREAK-EVEN CARD */}
         <section className="card">
           <div className="kv-card">

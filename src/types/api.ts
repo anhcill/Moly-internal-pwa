@@ -448,6 +448,7 @@ export interface FinanceTransactionDto {
 }
 
 export interface CreateFinanceTransactionRequest {
+  clientTransactionId?: string;
   transactionType: 'Income' | 'Expense';
   amount: number;
   transactionDate?: string | null;
@@ -1775,4 +1776,52 @@ export interface SePayOutgoingMatchResponseDto {
   webhookConfigured: boolean;
   matched: boolean;
   transaction?: SePayOutgoingTransactionDto | null;
+}
+
+export interface ForecastRequest {
+  scope: 'company' | 'education' | 'fashion';
+  threshold: number;
+  openingBalance: number | null;
+  payrollDate: string | null;
+}
+
+export interface ForecastItem {
+  id: string;
+  kind: 'tuition' | 'supplier' | 'payroll' | 'plan';
+  title: string;
+  detail: string;
+  amount: number;
+  dueDate: string | null;
+  classId: string | null;
+}
+
+export interface ForecastDay {
+  date: string;
+  income: number;
+  expense: number;
+  conservative: number | null;
+  expected: number | null;
+  items: ForecastItem[];
+}
+
+export interface CashForecast {
+  scope: ForecastRequest['scope'];
+  generatedAtUtc: string;
+  openingBalance: number | null;
+  manualOpening: boolean;
+  threshold: number;
+  firstBelow: string | null;
+  conservativeBelow: string | null;
+  days: ForecastDay[];
+  unscheduled: ForecastItem[];
+  notices: string[];
+}
+
+export interface TuitionReview {
+  asOfUtc: string;
+  classes: { id: string; remainingLessons: number; hasSchedule: boolean }[];
+  enrollments: {
+    profileId: string; needsReview: boolean; balance: StudentReceivableDto;
+    entries: { atUtc: string | null; description: string; amount: number }[];
+  }[];
 }

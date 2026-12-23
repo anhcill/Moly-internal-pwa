@@ -6,6 +6,7 @@ export interface EncryptedSessionPayload {
 }
 
 export interface AccessTokenEntry {
+  educationUnitId?: string;
   accessToken: string;
   expiresAtMs: number;
 }
@@ -63,10 +64,14 @@ export class SessionTokenStore {
     Promise<{ accessToken: string; refreshToken: string; expiresAtMs: number } | null>
   >();
 
-  setAccessToken(sid: string, accessToken: string, expiresAtIso: string): void {
+  setAccessToken(sid: string, accessToken: string, expiresAtIso: string, educationUnitId?: string): void {
     const parsedMs = Date.parse(expiresAtIso);
     const expiresAtMs = Number.isFinite(parsedMs) ? parsedMs : Date.now() + 14 * 60 * 1000;
-    this.accessTokens.set(sid, { accessToken, expiresAtMs });
+    this.accessTokens.set(sid, { accessToken, expiresAtMs, educationUnitId });
+  }
+
+  getEducationUnit(sid: string) {
+    return this.accessTokens.get(sid)?.educationUnitId;
   }
 
   getValidAccessToken(sid: string, skewMs = 30_000): string | null {
@@ -85,7 +90,7 @@ export class SessionTokenStore {
 
   async refreshSingleFlight(
     sid: string,
-    refreshFn: () => Promise<{ accessToken: string; refreshToken: string; expiresAt: string } | null>,
+    refreshFn: () => Promise<{ accessToken: string; refreshToken: string; expiresAt: string; educationUnitId?: string } | null>,
   ): Promise<{ accessToken: string; refreshToken: string; expiresAtMs: number } | null> {
     const existing = this.inflightRefreshes.get(sid);
     if (existing) {
@@ -101,7 +106,7 @@ export class SessionTokenStore {
         }
         const parsedMs = Date.parse(refreshed.expiresAt);
         const expiresAtMs = Number.isFinite(parsedMs) ? parsedMs : Date.now() + 14 * 60 * 1000;
-        this.accessTokens.set(sid, { accessToken: refreshed.accessToken, expiresAtMs });
+        this.accessTokens.set(sid, { accessToken: refreshed.accessToken, expiresAtMs, educationUnitId: refreshed.educationUnitId });
         return {
           accessToken: refreshed.accessToken,
           refreshToken: refreshed.refreshToken,

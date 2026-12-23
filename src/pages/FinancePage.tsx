@@ -1,3 +1,4 @@
+import { CashForecastPanel } from '../components/CashForecastPanel';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -286,6 +287,7 @@ export default function FinancePage() {
       queryClient.invalidateQueries({ queryKey: ['finance-pnl'] }),
       queryClient.invalidateQueries({ queryKey: ['finance-transactions'] }),
       queryClient.invalidateQueries({ queryKey: ['finance-cash-accounts'] }),
+      queryClient.invalidateQueries({ queryKey: ['cash-forecast'] }),
       queryClient.invalidateQueries({ queryKey: ['finance-receivables'] }),
       queryClient.invalidateQueries({ queryKey: ['csca-students'] }),
       queryClient.invalidateQueries({ queryKey: ['bank-reconciliation'] }),
@@ -610,6 +612,8 @@ export default function FinancePage() {
           ))}
         </div>
 
+        {canViewReports && tab === 'report' && <CashForecastPanel />}
+
         {/* FLEXIBLE PERIOD FILTER (MONTH / PREV MONTH / CUSTOM MONTH-YEAR / QUARTER / YEAR) */}
         {(tab === 'report' || tab === 'ledger') && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -710,7 +714,7 @@ export default function FinancePage() {
               <>
                 <section className="metric-grid">
                   <div className="metric-card">
-                    <span className="metric-card__label">Quỹ tiền hiện tại</span>
+                    <span className="metric-card__label">Số dư theo sổ kỳ báo cáo</span>
                     <span className="metric-card__value" style={{ fontSize: 16 }}>
                       {formatVnd(workspaceQuery.data.currentCash)}
                     </span>

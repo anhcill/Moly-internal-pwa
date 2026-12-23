@@ -1,3 +1,5 @@
+import { checkBeforeRetry, needsCheck } from '../lib/cashRetry';
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { ApiClientError, bffApi } from '../lib/apiClient';
 import { buildVietQrImageUrl } from '../lib/cscaCatalog';
@@ -54,9 +56,11 @@ export function FinanceActionSheet({
   onClose,
   onSuccess,
 }: Props) {
+  const [pendingCheck, setPendingCheck] = useState(false);
+  const cache = useQueryClient();
   const today = useMemo(() => getTodayDateInputValue(), []);
   const [idempotencyKey] = useState(() =>
-    makeKey(
+    mode === 'transaction' ? crypto.randomUUID() : makeKey(
       mode === 'payTeacher'
         ? 'tpay'
         : mode === 'advanceTeacher'
@@ -208,8 +212,20 @@ export function FinanceActionSheet({
     const isoDate = dateInput ? `${dateInput}T00:00:00Z` : null;
 
     try {
+      if (pendingCheck) {
+        const result = await checkBeforeRetry(mode, idempotencyKey);
+        if (result === 'recorded') {
+          await cache.invalidateQueries();
+          onSuccess('Đã xác nhận phiếu trước. Không ghi thêm giao dịch.');
+          return;
+        }
+        setPendingCheck(false);
+        setError('Chưa tìm thấy phiếu. Kiểm tra lại rồi xác nhận để gửi cùng mã.');
+        return;
+      }
       if (mode === 'transaction') {
         await bffApi.createFinanceTransaction({
+          clientTransactionId: idempotencyKey,
           transactionType: txType,
           amount,
           transactionDate: isoDate,
@@ -288,6 +304,12 @@ export function FinanceActionSheet({
         onSuccess(`Đã thêm kế hoạch ${txType === 'Income' ? 'Thu' : 'Chi'} ${formatVnd(amount)}.`);
       }
     } catch (err) {
+      if (pendingCheck || needsCheck(err)) {
+        setPendingCheck(true);
+        setError('Chưa rõ kết quả. Kiểm tra phiếu trước khi gửi lại. Mã ' + idempotencyKey);
+        return;
+      }
+
       setError(err instanceof ApiClientError ? err.message : 'Thao tác tài chính thất bại.');
     } finally {
       setSubmitting(false);
@@ -371,7 +393,7 @@ export function FinanceActionSheet({
               <button
                 type="button"
                 className="btn btn--neutral"
-                disabled={submitting}
+                disabled={submitting || pendingCheck}
                 onClick={() => setConfirmStep(false)}
               >
                 Sửa lại
@@ -382,7 +404,7 @@ export function FinanceActionSheet({
                 disabled={submitting || !online}
                 onClick={handleConfirm}
               >
-                {submitting ? 'Đang ghi sổ...' : 'Xác nhận lưu'}
+                {submitting ? 'Đang xử lý…' : pendingCheck ? 'Kiểm tra phiếu' : 'Xác nhận lưu'}
               </button>
             </div>
           </>

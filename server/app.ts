@@ -31,6 +31,8 @@ export interface BuildServerOptions {
 }
 
 interface UpstreamUserDto {
+  roles?: string[];
+  accessibleBusinessUnits?: Array<{ id: string; code: string }>;
   id: string;
   username: string;
   fullName: string;
@@ -55,6 +57,13 @@ interface UpstreamMePayload {
 }
 
 const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+// Align education workspace calls with Desktop. Other roles retain their token's unit.
+function educationUnit(user?: UpstreamUserDto) {
+  if (!user?.roles?.includes('SuperAdmin')) return undefined;
+  const unit = user.accessibleBusinessUnits?.find(b => b.code.toUpperCase() === 'CSCA');
+  return unit && UUID_REGEX.test(unit.id) ? unit.id : undefined;
+}
 
 function setNoStoreHeaders(reply: FastifyReply): void {
   reply.header('Cache-Control', 'no-store, no-cache, max-age=0, must-revalidate');
@@ -323,6 +332,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         accessToken: body.data.accessToken,
         refreshToken: body.data.refreshToken,
         expiresAt: body.data.expiresAt,
+        educationUnitId: educationUnit(body.data.user),
       };
     });
 
@@ -371,6 +381,9 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         Accept: 'application/json',
         'X-Correlation-Id': correlationId,
       };
+      const unit = tokenStore.getEducationUnit(resolved.sid);
+      if (unit && upstreamPath.startsWith('/api/v1/finance/workspace'))
+        headers['X-Business-Unit-ID'] = unit;
       const init: RequestInit = { method, headers };
       if (body !== undefined && method !== 'GET') {
         headers['Content-Type'] = 'application/json';
@@ -473,7 +486,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         }
 
         const sid = crypto.randomUUID();
-        tokenStore.setAccessToken(sid, payload.data.accessToken, payload.data.expiresAt);
+        tokenStore.setAccessToken(sid, payload.data.accessToken, payload.data.expiresAt, educationUnit(payload.data.user));
         setSessionCookie(req, reply, config, sid, payload.data.refreshToken);
 
         const existingBio = readBiometricCookie(req, config);
@@ -857,7 +870,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
       }
 
       const newSid = crypto.randomUUID();
-      tokenStore.setAccessToken(newSid, payload.data.accessToken, payload.data.expiresAt);
+      tokenStore.setAccessToken(newSid, payload.data.accessToken, payload.data.expiresAt, educationUnit(payload.data.user));
       setSessionCookie(req, reply, config, newSid, payload.data.refreshToken);
       setBiometricCookie(req, reply, config, {
         ...bio,
@@ -1258,6 +1271,17 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
         `/api/v1/finance/workspace/planned-movements/${req.params.id}/cancel`,
       );
     },
+  );
+
+  // Financial assumptions and reconciliation keys belong in POST bodies, never in URLs.
+  app.post('/bff/dashboard/forecast', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/dashboard/forecast', req.body),
+  );
+  app.post('/bff/finance/workspace/cash-check', async (req, reply) =>
+    proxyAuthorized(req, reply, 'POST', '/api/v1/finance/workspace/cash-check', req.body),
+  );
+  app.get('/bff/finance/workspace/tuition-review', async (req, reply) =>
+    proxyAuthorized(req, reply, 'GET', '/api/v1/finance/workspace/tuition-review'),
   );
 
   app.get('/bff/finance/workspace/receivables', async (req, reply) => {
@@ -1686,7 +1710,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
           typeof dataObj.expiresAt === 'string' && dataObj.expiresAt.trim()
             ? dataObj.expiresAt
             : new Date(Date.now() + 14 * 60_000).toISOString();
-        tokenStore.setAccessToken(activeSession.sid, dataObj.accessToken, expiresAt);
+        tokenStore.setAccessToken(activeSession.sid, dataObj.accessToken, expiresAt, tokenStore.getEducationUnit(activeSession.sid));
         setSessionCookie(req, reply, config, activeSession.sid, dataObj.refreshToken);
 
         const existingBio = readBiometricCookie(req, config);
@@ -1782,6 +1806,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
             method: 'POST',
             headers: {
               Authorization: `Bearer ${accessToken}`,
+              ...(tokenStore.getEducationUnit(resolved.sid)
+                ? { 'X-Business-Unit-ID': tokenStore.getEducationUnit(resolved.sid)! } : {}),
               'Content-Type': contentType,
               Accept: 'application/json',
               'X-Correlation-Id': correlationId,

@@ -1,3 +1,5 @@
+import { checkBeforeRetry, needsCheck } from '../lib/cashRetry';
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { ApiClientError, bffApi } from '../lib/apiClient';
 import {
@@ -41,6 +43,8 @@ export function ReceivableActionSheet({
   onReceivableUpdated,
   onStudentRemoved,
 }: Props) {
+  const [pendingCheck, setPendingCheck] = useState(false);
+  const cache = useQueryClient();
   const today = useMemo(() => getTodayDateInputValue(), []);
 
   // Stable idempotency key per sheet open so timeout retries NEVER double-post money
@@ -63,7 +67,6 @@ export function ReceivableActionSheet({
   const [confirmStep, setConfirmStep] = useState<boolean>(mode === 'cancel' || mode === 'remove');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isTimeout, setIsTimeout] = useState(false);
 
   const maxAmount = mode === 'receipt' ? finance.outstandingAmount : finance.netPaidAmount;
 
@@ -78,7 +81,6 @@ export function ReceivableActionSheet({
   const handleProceedConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setIsTimeout(false);
 
     if (mode === 'receipt' || mode === 'refund') {
       const validationErr = validateCashAction({
@@ -109,9 +111,19 @@ export function ReceivableActionSheet({
 
     setSubmitting(true);
     setError(null);
-    setIsTimeout(false);
 
     try {
+      if (pendingCheck) {
+        const result = await checkBeforeRetry(mode, idempotencyKey);
+        if (result === 'recorded') {
+          await cache.invalidateQueries();
+          onClose();
+          return;
+        }
+        setPendingCheck(false);
+        setError('Chưa tìm thấy phiếu. Kiểm tra lại rồi xác nhận để gửi cùng mã.');
+        return;
+      }
       if (mode === 'receipt') {
         const updated = await bffApi.recordReceipt(finance.receivableId, {
           amount,
@@ -160,9 +172,15 @@ export function ReceivableActionSheet({
         onStudentRemoved();
       }
     } catch (err) {
+      if ((mode === 'receipt' || mode === 'refund') && (pendingCheck || needsCheck(err))) {
+        setPendingCheck(true);
+        setError('Chưa rõ kết quả. Kiểm tra phiếu trước khi gửi lại. Mã ' + idempotencyKey);
+        return;
+      }
+
       if (err instanceof ApiClientError) {
         setError(err.message);
-        setIsTimeout(err.isTimeout || err.isNetworkError);
+
       } else {
         setError('Thao tác không thành công. Vui lòng thử lại.');
       }
@@ -192,12 +210,6 @@ export function ReceivableActionSheet({
         {error && (
           <div className="alert alert--danger" role="alert">
             <span>{error}</span>
-            {isTimeout && (mode === 'receipt' || mode === 'refund') && (
-              <span style={{ fontSize: 12 }}>
-                Mã đối soát ({idempotencyKey}) được giữ nguyên — nếu bấm thử lại sẽ không tạo trùng
-                giao dịch.
-              </span>
-            )}
           </div>
         )}
 
@@ -400,7 +412,7 @@ export function ReceivableActionSheet({
               <button
                 type="button"
                 className="btn btn--neutral"
-                disabled={submitting}
+                disabled={submitting || pendingCheck}
                 onClick={() => setConfirmStep(false)}
               >
                 Sửa lại
@@ -413,7 +425,7 @@ export function ReceivableActionSheet({
               >
                 {submitting
                   ? 'Đang ghi sổ...'
-                  : mode === 'receipt'
+                  : pendingCheck ? 'Kiểm tra phiếu' : mode === 'receipt'
                     ? 'Xác nhận thu tiền'
                     : 'Xác nhận hoàn tiền'}
               </button>

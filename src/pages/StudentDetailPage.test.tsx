@@ -89,7 +89,8 @@ describe('StudentDetailPage financial operations', () => {
       },
     ]);
 
-    const receiptSpy = vi.spyOn(bffApi, 'recordReceipt').mockResolvedValue({
+    const checked = vi.spyOn(bffApi, 'checkCash').mockResolvedValue(false);
+    const receiptSpy = vi.spyOn(bffApi, 'recordReceipt').mockRejectedValueOnce(new Error('timeout')).mockResolvedValue({
       id: receivableId,
       studentId,
       classId,
@@ -147,6 +148,12 @@ describe('StudentDetailPage financial operations', () => {
       );
     });
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Kiểm tra phiếu' }));
+    await screen.findByText(/Chưa tìm thấy phiếu/);
+    expect(checked).toHaveBeenCalledWith('receipt', receiptSpy.mock.calls[0]![1].idempotencyKey);
+    expect(receiptSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận thu tiền' }));
+    expect(receiptSpy.mock.calls[1]![1]).toEqual(receiptSpy.mock.calls[0]![1]);
     expect(await screen.findByText(/Đã ghi nhận phiếu thu 2\.000\.000 ₫/)).toBeInTheDocument();
   });
 });

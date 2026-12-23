@@ -1,3 +1,4 @@
+import { CashForecastPanel } from '../components/CashForecastPanel';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -207,6 +208,7 @@ export default function PayrollPage() {
       </header>
 
       <main className="page-content">
+        {canViewAll && tab === 'periods' && hasPermission(PERMISSIONS.FinanceReportsView) && <CashForecastPanel payroll />}
         {!hasAnyPayrollPermission ? (
           <div className="alert alert--warning">
             Tài khoản hiện tại chưa được cấp quyền xem bảng lương hoặc phiếu lương cá nhân.
